@@ -1,0 +1,98 @@
+# Local stack for krow.
+#
+#   docker compose up -d --build --wait     then open http://localhost:18080
+#
+# --wait blocks until the container reports healthy, which for krow means /readyz passes:
+# database reachable, migrations applied, runtimes loaded. Without it the command returns
+# while the first boot is still seeding a week of generated history, and the first page load
+# races the seeder.
+#
+# One service, no cluster, no database server. krow runs in demo mode: on an empty data volume
+# it seeds the library, ten generated definitions and a week of execution history, then serves
+# the UI from that.
+#
+# The generated data is written through the real store and the real archive — same schema, same
+# inserts, same zstd log blobs — so what you are looking at is real data that happens to
+# describe runs which never occurred. Nothing is stubbed at the rendering layer.
+#
+# Demo mode also attaches an in-process fake Kubernetes, so the write paths work too:
+# credentials really are created, manifests really are compiled and applied, and the objects
+# can be inspected — GET /debug/info counts them. What does not happen is execution: nothing
+# schedules and no pod ever starts, so a launch records the occurrence a kubelet would have
+# produced and says so in its own output. Every screen states it.
+#
+# Pointing it at a real cluster is the non-demo path: drop KROW_DEMO and supply either an
+# in-cluster ServiceAccount or KROW_DEV_KUBECONFIG.
+#
+# There is deliberately no top-level `version:` key — Compose v2 ignored it and v5 rejects it.
+# `name:` is what pins the project name instead of the directory this was cloned into.
+
+name: krow
+
+services:
+  krow:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: krow:local
+    environment:
+      KROW_ADDR: ":8080"
+      KROW_DATA_DIR: /data
+      KROW_CATALOG_DIR: /etc/krow/catalog
+      KROW_JOBS_NAMESPACE: krow-jobs
+      # Seed generated data and attach the in-process fake cluster.
+      KROW_DEMO: "1"
+      KROW_DEMO_DAYS: "7"
+      # Deliberately absent: KROW_ALLOW_SECRET_CREATION. Demo mode forces it on because the
+      # values reach an in-process fake apiserver and leave the process by no route at all.
+      # Setting it here would suggest the flag is what makes the credential form work.
+    volumes:
+      # meta.db and the per-day log shards.
+      #
+      # A named volume rather than a bind mount, and not only for tidiness: meta.db is opened
+      # WAL, whose shared-memory index cannot live on a network share — and
+      # modernc.org/sqlite faults rather than erroring, taking the process down before it can
+      # say why.
+      #
+      # Remove it to re-seed:  docker compose down -v && docker compose up -d --build --wait
+      - krow-data:/data
+      # The runtime catalog ships baked into the image at /etc/krow/catalog. Mount ./catalog
+      # over it to edit runtimes without rebuilding — krow re-reads the directory within a
+      # minute:
+      #
+      #   - ./catalog:/etc/krow/catalog:ro
+      #
+      # Left commented out because Docker Desktop cannot bind-mount from a mapped network
+      # drive: the mount silently resolves to an empty directory, which would shadow the
+      # baked-in catalog and leave krow with no runtimes at all. Enable it when the
+      # repository lives on a local disk.
+    # The host port is a variable because 18080 is a popular choice and a collision presents
+    # badly: compose builds the image, creates the volume, then fails on "port is already
+    # allocated" with the container already created, so the retry after freeing the port
+    # looks like a rebuild rather than a start. Set KROW_HOST_PORT in .env to move it.
+    # The container port is fixed: KROW_ADDR above is what binds it.
+    ports:
+      - "${KROW_HOST_PORT:-18080}:8080"
+    restart: unless-stopped
+
+    # The check itself lives in the Dockerfile, next to the binary that implements it. Only the
+    # start period is here, because it is a property of this stack rather than of the image: a
+    # first boot seeds a week of history before it listens.
+    healthcheck:
+      start_period: 90s
+
+    # The container needs nothing but its data volume and a port. Stated rather than assumed,
+    # because a local compose file is what people copy their production one from — and because
+    # a product that emits locked-down pods should not ship a slack container of its own.
+    read_only: true
+    tmpfs:
+      # SQLite reaches for temporary files during larger sorts and WAL recovery; /data is a
+      # writable volume, this covers anything outside it.
+      - /tmp:size=64m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+volumes:
+  krow-data:

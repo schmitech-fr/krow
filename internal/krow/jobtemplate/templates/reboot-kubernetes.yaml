@@ -1,0 +1,29 @@
+# Named for the conventional playbook. What it reboots is whatever that playbook says, so the
+# description does not promise a rolling restart: krow does not read the code it runs.
+apiVersion: krow.dev/v1alpha1
+kind: JobTemplate
+metadata:
+  name: reboot-kubernetes
+spec:
+  displayName: Upgrade the Kubernetes nodes
+  description: >-
+    apt update and upgrade across the nodes in the inventory, rebooting if your playbook does. Check
+    whether it declares serial: 1 before the first run: without it every node goes at once, and Limit on
+    the launch screen is how to take them one at a time.
+  runtime: ansible-2.21
+  entrypoint: playbooks/reboot.yml
+  credentials: [machine-identity]
+  options:
+    - name: forks
+      value: "6"
+  execution:
+    backoffLimit: 0
+    activeDeadlineSeconds: 3600
+    ttlSecondsAfterFinished: 86400
+  resources:
+    cpuRequest: 100m
+    cpuLimit: "1"
+    memoryRequest: 256Mi
+    memoryLimit: 512Mi
+  network:
+    egressMode: https

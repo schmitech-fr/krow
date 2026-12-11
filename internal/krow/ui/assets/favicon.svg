@@ -1,0 +1,19 @@
+<!--
+  The tab mark: a white "k" on a rounded square in the brand blue.
+
+  Same geometry as favicon.ico, which is generated from the same three segments — if one is
+  edited the other has to move with it, or the tab icon changes when a browser prefers the
+  other format.
+
+  A badge rather than a bare letter, and that is the whole reason it is not simply the word
+  mark: a tab strip may be light or dark and a favicon cannot ask which, so the icon carries
+  its own background instead of relying on the one behind it.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" role="img" aria-label="krow">
+  <rect width="100" height="100" rx="21.5" fill="#2f5bd7"/>
+  <g fill="none" stroke="#ffffff" stroke-linecap="round">
+    <path d="M34.5 15 V85.5" stroke-width="11.6"/>
+    <path d="M68 34.5 L39.5 60.5" stroke-width="10.6"/>
+    <path d="M47 52 L70 85.5" stroke-width="10.6"/>
+  </g>
+</svg>

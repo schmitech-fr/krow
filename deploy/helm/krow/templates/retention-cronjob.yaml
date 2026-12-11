@@ -1,0 +1,115 @@
+{{- if and .Values.retention.enabled (gt (int .Values.retention.logDays) 0) }}
+# Log retention, as a CronJob.
+#
+# This is the product's own rule turned on the product. Deleting old logs on a schedule is
+# exactly the shape of work krow exists to compile into a CronJob, so a timer inside the
+# server would have meant shipping the one component the README says krow does not have —
+# and this chart would have needed a paragraph explaining the exception. There isn't one.
+#
+# The whole of retention is `os.Remove` on a day file plus one UPDATE, so the pod is the
+# same image doing one pass and exiting. If krow is switched off, retention stops happening
+# to an archive that is also not growing, which is the correct coupling.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "krow.fullname" . }}-retention
+  labels:
+    {{- include "krow.labels" . | nindent 4 }}
+    app.kubernetes.io/component: retention
+spec:
+  schedule: {{ .Values.retention.schedule | quote }}
+  # UTC, because a shard day is UTC by definition. Left to the node's zone, a pass could run
+  # twice on the day the clocks change and skip one on the day they change back.
+  timeZone: Etc/UTC
+  # Forbid, and it is load-bearing rather than tidy: two passes over one SQLite file would
+  # contend for the write lock, and a pass that overran its window would otherwise be joined
+  # by the next one rather than replaced by it.
+  concurrencyPolicy: Forbid
+  # A pass that could not start on time is skipped, not queued. There is no work to catch up
+  # on — the next pass reads the shard index and does whatever is outstanding — so a missed
+  # run costs one day of delay and nothing else.
+  startingDeadlineSeconds: 600
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      # Bounded, because an unbounded batch job holding the archive's write lock is an outage
+      # of the product it is meant to be maintaining. Ten minutes is far more than a pass
+      # needs: the work is a handful of unlinks and one UPDATE per dropped day.
+      activeDeadlineSeconds: {{ .Values.retention.deadlineSeconds }}
+      # One retry. The pass is idempotent — it reads the truth out of the shard index every
+      # time — so retrying is safe, and beyond that the daily schedule is the retry.
+      backoffLimit: 1
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels:
+            {{- include "krow.selectorLabels" . | nindent 12 }}
+            app.kubernetes.io/component: retention
+        spec:
+          restartPolicy: Never
+          # Not krow's ServiceAccount. Retention talks to a volume and never to the
+          # apiserver, so it gets an identity with no permissions and no mounted token —
+          # the same reasoning that keeps emitted jobs off the product's identity.
+          serviceAccountName: {{ include "krow.fullname" . }}-retention
+          automountServiceAccountToken: false
+          {{- with .Values.imagePullSecrets }}
+          imagePullSecrets:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          # Required onto the node running krow, with the operator's own affinity merged
+          # around the pin — see krow.archiveAffinity for why the pin is unconditional.
+          affinity:
+            {{- include "krow.archiveAffinity" . | nindent 12 }}
+          {{- with .Values.nodeSelector }}
+          nodeSelector:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.tolerations }}
+          tolerations:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            # The same fsGroup as the product, or this pod cannot write the file it is
+            # deleting rows from.
+            fsGroup: 65532
+            fsGroupChangePolicy: OnRootMismatch
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: retention
+              image: {{ include "krow.image" . }}
+              imagePullPolicy: {{ .Values.image.pullPolicy }}
+              args:
+                - -retain
+                - -data-dir=/data
+                - -retain-log-days={{ .Values.retention.logDays }}
+                {{- with .Values.retention.metadataDays }}
+                - -retain-meta-days={{ . }}
+                {{- end }}
+                {{- /* hasKey and not `default`: 0 is a real answer here ("keep for ever"), and default
+                       would turn it into 365. Absent — an upgrade with --reuse-values — leaves the
+                       binary's own default, which is also 365. */}}
+                {{- if hasKey .Values.retention "activityDays" }}
+                - -retain-activity-days={{ .Values.retention.activityDays }}
+                {{- end }}
+              securityContext:
+                allowPrivilegeEscalation: false
+                # Read-only root, and the archive volume is the one writable path. Retention
+                # deletes files; it has no reason to be able to create any elsewhere.
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              resources:
+                {{- toYaml .Values.retention.resources | nindent 16 }}
+              volumeMounts:
+                - name: data
+                  mountPath: /data
+          volumes:
+            - name: data
+              persistentVolumeClaim:
+                claimName: {{ include "krow.fullname" . }}-data
+{{- end }}

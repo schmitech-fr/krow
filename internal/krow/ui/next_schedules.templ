@@ -1,0 +1,59 @@
+package ui
+
+// Schedules in the modern skin: every template that runs on a cron, soonest first.
+templ NextSchedulesPage(nav Nav, v SchedulesView) {
+	@NextLayout(nav) {
+		@pageHeader("Schedules", "")
+		@notice(v.Notice, v.NoticeKind)
+		if len(v.Rows) == 0 {
+			@card("") {
+				@emptyState("calendar", "Nothing runs on a schedule", "")
+			}
+		} else {
+			@tableWrap() {
+				<thead>
+					<tr>
+						@nextSortHead(v.Table, "Template", "name", "")
+						@nextSortHead(v.Table, "Schedule", "cron", "w-56 max-md:hidden")
+						@th("Time zone", "w-40 max-lg:hidden")
+						@nextSortHead(v.Table, "Next run", "next", "w-36 sm:w-44")
+						<th class="w-12 border-b border-line bg-surface-2"><span class="sr-only">Actions</span></th>
+					</tr>
+				</thead>
+				<tbody>
+					for _, r := range v.Rows {
+						<tr { rowAttrs(jobURL(r.Name))... }>
+							@nameCell(r.Name, r.DisplayName, jobURL(r.Name))
+							<td class="truncate px-4 py-2.5 max-md:hidden" title={ r.Cron }>
+								@cronLabel(r.Cron)
+							</td>
+							@cell(r.TimeZone, "font-mono text-[12.5px] text-ink-2 max-lg:hidden")
+							<td class="truncate px-4 py-2.5">
+								if r.Suspended {
+									@pill("Disabled", "warn")
+								} else {
+									<span class="inline-flex items-center gap-1.5 text-ink-2">
+										@icon("clock", "size-3.5 text-ink-3")
+										{ r.Next }
+									</span>
+								}
+							</td>
+							@rowMenu(nav, scheduleActions(nav, r))
+						</tr>
+					}
+				</tbody>
+			}
+		}
+	}
+}
+
+// cronLabel is the schedule in words with the expression beside it in grey mono, or only the
+// expression when it has no common shape. The CronJob runs the expression, never the sentence.
+templ cronLabel(expr string) {
+	if h := cronHuman(expr); h != "" {
+		<span class="text-ink">{ h }</span>
+		<span class="ml-1.5 font-mono text-[12px] text-ink-3">{ expr }</span>
+	} else {
+		<span class="font-mono text-[12.5px]">{ expr }</span>
+	}
+}

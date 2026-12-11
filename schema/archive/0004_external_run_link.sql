@@ -1,0 +1,69 @@
+-- archive 0004: the way back from an archived row to the run outside this product that it served.
+--
+-- An archived row could say which pod ran, in which namespace, owned by what — and for a pod krow
+-- merely observed that is nearly everything it can say, because there is no definition behind it
+-- and no spec hash to match. An ARC ephemeral runner is the case: the row records a pod named
+-- `krow-runner-abc12` that succeeded in 94 seconds, and the one question anybody actually has —
+-- *which Actions run was that* — has no answer anywhere in the archive. The capture side reads
+-- ARC's EphemeralRunner object (same name as the pod) and now records the answer here.
+--
+-- Why the columns are named External* rather than for the forge.
+--
+-- This component is shared with KubeCron, which observes clusters krow never sees and has no
+-- reason to learn what a GitHub workflow is. `workflow_run_url` or `github_run_id` would make the
+-- shared half of the schema describe one product's integration, and the second such integration
+-- would then either abuse those columns or add a parallel pair beside them. "The run outside this
+-- product that this pod served" is the durable concept; which forge issued it is the caller's
+-- business and is already legible from the URL itself.
+--
+-- What the archive does with these values: stores them. It does not construct, parse, validate or
+-- shorten either one. There is deliberately no CHECK — not on the scheme of the URL, not on the
+-- shape of the name. The archive's stated position, written out at workload_kind in 0003, is that
+-- an imperfect row kept beats a row lost at the boundary, and a CHECK here would refuse the whole
+-- execution over a display string. It would also be unalterable afterwards without another table
+-- rebuild, which is a heavy price for guarding a field nothing branches on.
+--
+-- DEFAULT '' means what the old absence meant, which is the property DEFINITION_OF_DONE §3 asks
+-- for and it is exactly true here rather than approximately. Empty reads "this run has no external
+-- counterpart krow knows of", and that is the correct statement about all three populations at
+-- once: every row written before this migration, every krow-authored job (there is no forge run
+-- behind a CronJob krow emitted), and every observed pod whose EphemeralRunner had already been
+-- collected. No backfill is possible and none is wanted — the objects these values are read from
+-- are deleted with the pod, so a later pass would have nothing to read.
+--
+-- '' rather than NULL for the reason 0002 gave for git_revision and 0001 for spec_hash: every text
+-- column on this table spells "not known" as the empty string, and one column disagreeing means
+-- every reader has to remember which.
+--
+-- Why ALTER TABLE and not a rebuild, unlike 0003.
+--
+-- 0003 rebuilt this table because SQLite cannot alter a CHECK and there is no other way to change
+-- one. Nothing here touches a constraint: two new columns, no CHECK, no index, so ALTER TABLE ADD
+-- COLUMN with a constant default is the whole change — SQLite records it in the header and rewrites
+-- no row, where a rebuild would copy the entire archive (the largest table in the file, and the one
+-- whose contents Kubernetes cannot re-issue) and would oblige the next reader to verify a
+-- re-transcribed 35-column DDL by eye. A rebuild is a procedure to reach for when there is no
+-- alternative, not a house style.
+--
+-- Which is also why this file carries no `-- krow:rebuild-table` marker: it needs neither the
+-- foreign-keys-off connection nor the foreign_key_check, and using the marker where it is not
+-- needed only widens the window in which enforcement is off.
+--
+-- Re-running: sqlitex.Migrate skips a version already in schema_migration, so restarting the
+-- product does not reach these statements a second time. That is the guard, and it is the only one
+-- available — ALTER TABLE ADD COLUMN has no IF NOT EXISTS form and re-running it is an error rather
+-- than a no-op, which is precisely the case the ledger check in sqlitex.Migrate was introduced for.
+-- A database that has the columns but not the ledger row is a database somebody migrated by hand;
+-- the INSERT OR IGNORE below is what makes that state repairable by adding the row.
+--
+-- One consequence of the empty value that belongs with the schema even though it is enforced in
+-- code: `Put` must not let an empty external_run_url overwrite a stored one. Delivery is
+-- at-least-once and ARC deletes the EphemeralRunner with the pod, so the *second* delivery of a
+-- runner pod legitimately reads nothing — writing that emptiness through would erase the link by
+-- the very mechanism that exists to make archiving reliable. See sqlitearchive.Store.Put.
+
+ALTER TABLE execution ADD COLUMN external_run_url  TEXT NOT NULL DEFAULT '';
+ALTER TABLE execution ADD COLUMN external_run_name TEXT NOT NULL DEFAULT '';
+
+INSERT OR IGNORE INTO schema_migration (component, version, applied_at)
+VALUES ('archive', 4, unixepoch() * 1000);

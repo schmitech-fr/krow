@@ -1,0 +1,67 @@
+# Runtime catalog entry. Data, not code.
+#
+# Digest resolved from docker.io/library/php:8.4-cli on 2026-07-25.
+apiVersion: krow.dev/v1alpha1
+kind: Runtime
+metadata:
+  name: php-8.4
+  displayName: PHP 8.4
+  language: php
+  version: "8.4"
+  icon: "PHP"
+  color: "#777bb4"
+
+spec:
+  image:
+    repository: docker.io/library/php
+    tag: 8.4-cli
+    digest: sha256:cf1d28d27b62f22fba23dd45dea795466d5252e68ae4de220f580f163921305e
+
+  workingDir: /workspace
+  codeMountPath: /krow/code
+  fileExtension: .php
+
+  command: ["php"]
+  argsTemplate: ["{{ .CodePath }}"]
+
+  env:
+    # A batch job is not a web request: no time limit from php.ini, and errors on
+    # stderr where the log capture will actually see them.
+    - name: PHP_INI_SCAN_DIR
+      value: /tmp/php.d
+    - name: PHP_CLI_SERVER_WORKERS
+      value: "1"
+
+  example: |
+    <?php
+    $date = getenv("KROW_PARAM_REPORT_DATE") ?: "yesterday";
+    echo "building the report for {$date}" . PHP_EOL;
+    echo "done" . PHP_EOL;
+
+  parameters:
+    style: env
+    envPrefix: KROW_PARAM_
+
+  # No dependencies block: Composer resolves a lock file against a manifest in the
+  # project, which is a build. Use a git project with a committed vendor/ directory,
+  # or a custom image.
+
+  logs:
+    format: plain
+
+  security:
+    runAsUser: 65532
+    runAsGroup: 65532
+    fsGroup: 65532
+    writableDirs:
+      - /tmp
+
+  detection:
+    - kind: file
+      pattern: composer.json
+      reason: composer.json found — krow does not run Composer; vendor the dependencies or use a custom image
+      weight: 50
+    - kind: extension
+      pattern: .php
+      reason: the snippet filename ends in .php
+      weight: 80

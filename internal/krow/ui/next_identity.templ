@@ -1,0 +1,400 @@
+package ui
+
+import (
+	"fmt"
+
+	"krow/internal/krow/model"
+)
+
+// The identity screens in the modern skin: sign-in, a 403, one's own account, and the two admin
+// screens. Same form fields, same POST routes, the CSRF field on every form that has a session.
+
+// NextLoginPage is outside the layout on purpose, as LoginPage is: no navigation before sign-in.
+templ NextLoginPage(nav Nav, v LoginView) {
+	<!DOCTYPE html>
+	<html lang="en">
+		<head>
+			<meta charset="utf-8"/>
+			<meta name="viewport" content="width=device-width, initial-scale=1"/>
+			<title>Sign in · krow</title>
+			<link rel="icon" type="image/svg+xml" href={ AssetURL("favicon.svg") }/>
+			<link rel="stylesheet" href={ AssetURL("next.css") }/>
+			<script src={ AssetURL("theme.js") }></script>
+		</head>
+		<body class="grid min-h-dvh place-items-center bg-canvas px-4">
+			<main class="w-full max-w-sm">
+				<div class="mb-6 flex justify-center">
+					@brand()
+				</div>
+				@card("p-6") {
+					<div class="grid gap-4">
+						if v.Notice != "" {
+							@notice(v.Notice, "error")
+						}
+						if v.ProviderSignOutURL != "" {
+							<a class={ btnClass("secondary") + " w-full" } href={ templ.SafeURL(v.ProviderSignOutURL) } rel="noreferrer">Sign out of the provider too</a>
+						}
+						if v.SSOEnabled {
+							<form method="post" action="/login/sso">
+								<input type="hidden" name="next" value={ v.Next }/>
+								<button class={ btnClass("primary") + " w-full" } type="submit">{ v.SSOLabel }</button>
+							</form>
+							if !v.SSOOnly {
+								<div class="flex items-center gap-3 text-[12px] text-ink-3"><span class="h-px flex-1 bg-line"></span>or<span class="h-px flex-1 bg-line"></span></div>
+							}
+						}
+						if !v.SSOOnly {
+							<form class="grid gap-4" method="post" action="/login" autocomplete="on">
+								@invField("Username", "", "") {
+									<input class={ invInputClass(false) } type="text" name="username" value={ v.Username } autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus?={ !v.SSOEnabled }/>
+								}
+								@invField("Password", "", "") {
+									<input class={ invInputClass(false) } type="password" name="password" autocomplete="current-password" required/>
+								}
+								<input type="hidden" name="next" value={ v.Next }/>
+								<button class={ btnClass("primary") + " w-full" } type="submit">Sign in</button>
+							</form>
+						}
+						if v.SSONote != "" {
+							<p class="text-[12.5px] text-ink-3">{ v.SSONote }</p>
+						}
+					</div>
+				}
+			</main>
+		</body>
+	</html>
+}
+
+// NextForbiddenPage names the role that is missing.
+templ NextForbiddenPage(nav Nav, v ForbiddenView) {
+	@NextLayout(nav) {
+		@pageHeader("Not permitted", "")
+		@card("p-5") {
+			<div class="flex flex-wrap items-center gap-2 text-[13.5px]" title={ v.NeedNote }>
+				<span class="text-ink-3">Needs</span>
+				@pill(string(v.Need), "warn")
+				if v.Have != "" {
+					<span class="text-ink-3">Have</span>
+					@pill(string(v.Have), "muted")
+				}
+			</div>
+			<div class="mt-4">
+				@btnSecondary("/", "Overview", "")
+			</div>
+		}
+	}
+}
+
+// NextAccountPage is one's own profile and the password form.
+templ NextAccountPage(nav Nav, v AccountView) {
+	@NextLayout(nav) {
+		@pageHeader("Account", "")
+		@notice(v.Notice, "ok")
+		if v.Required {
+			<div title="This password was set by someone else, so it is known to at least one other person.">
+				@notice("Choose a new password before carrying on.", "warn")
+			</div>
+		}
+		<div class="grid grid-cols-1 items-start gap-4 xl:grid-cols-2">
+			@card("") {
+				@cardHead(v.Account.Username, "")
+				<dl class="divide-y divide-line px-5 py-1">
+					@kv("Display name") {
+						{ firstNonEmpty(v.Account.DisplayName, "—") }
+					}
+					@kv("Email") {
+						{ firstNonEmpty(v.Account.Email, "—") }
+					}
+					@kv("Sign-in") {
+						if v.Account.Source == "oidc" {
+							single sign-on
+						} else {
+							local password
+						}
+					}
+					@kv("Global role") {
+						<span title={ v.Account.Role.Describe() }>
+							@pill(string(v.Account.Role), "muted")
+						</span>
+					}
+				</dl>
+				if len(v.Organisations) > 0 {
+					@tableWrap() {
+						<thead>
+							<tr>
+								@th("Organisation", "")
+								@th("Member as", "")
+								<th class="truncate border-b border-line bg-surface-2 px-4 py-2.5 text-[11.5px] font-medium uppercase tracking-wider text-ink-3" title="The stronger of the global role and the membership">Effective</th>
+							</tr>
+						</thead>
+						<tbody>
+							for _, o := range v.Organisations {
+								<tr>
+									@cell(o.Name, "")
+									@cell(string(o.Role), "font-mono text-[12.5px]")
+									@cell(string(o.Effective), "font-mono text-[12.5px]")
+								</tr>
+							}
+						</tbody>
+					}
+				}
+			}
+			@card("") {
+				@cardHead("Change password", "")
+				<form method="post" action="/account/password" class="grid gap-4 p-5">
+					@csrf(v.CSRF)
+					if v.Error != "" {
+						@notice(v.Error, "error")
+					}
+					@invField("Current password", "Asked even when signed in: a session proves the browser was opened, not that it was you.", "") {
+						<input class={ invInputClass(false) } type="password" name="current" autocomplete="current-password" required/>
+					}
+					@invField("New password", fmt.Sprintf("At least %d characters. Length beats character rules.", v.MinChars), "") {
+						<input class={ invInputClass(false) } type="password" name="password" autocomplete="new-password" required/>
+					}
+					@invField("Repeat new password", "", "") {
+						<input class={ invInputClass(false) } type="password" name="confirm" autocomplete="new-password" required/>
+					}
+					<div title="Signs out every other session for this account">
+						<button class={ btnClass("primary") } type="submit">Change password</button>
+					</div>
+				</form>
+			}
+		</div>
+	}
+}
+
+templ adminTabs(active string) {
+	@segmented([]segItem{
+		{Label: "Accounts", Href: "/admin/accounts", Active: active == "accounts"},
+		{Label: "Organisations", Href: "/admin/organisations", Active: active == "organisations"},
+	})
+}
+
+// NextAdminAccountsPage manages local accounts.
+templ NextAdminAccountsPage(nav Nav, v AdminView) {
+	@NextLayout(nav) {
+		@pageHeader("Accounts", "") {
+			@adminTabs("accounts")
+		}
+		@notice(v.Notice, "ok")
+		if v.LastAdmin {
+			<div title="Until there is a second, that account cannot be demoted, disabled or deleted.">
+				@notice("One enabled administrator", "warn")
+			</div>
+		}
+		// Values and badges only, one line per account. Edit and Reset password open a dialog; a click on
+		// the row opens Edit.
+		@tableWrap() {
+			<thead>
+				<tr>
+					@th("Account", "")
+					@th("Role", "w-28")
+					@th("Last sign-in", "w-32 max-md:hidden")
+					@th("State", "max-sm:hidden")
+					<th class="w-12 border-b border-line bg-surface-2"><span class="sr-only">Actions</span></th>
+				</tr>
+			</thead>
+			<tbody>
+				for _, row := range v.Accounts {
+					<tr class="group cursor-pointer hover:bg-surface-2" data-row-dialog={ "acct-edit-" + row.Account.UID }>
+						<td class="px-4 py-2">
+							<div class="flex min-w-0 items-center gap-2">
+								<span class="truncate font-semibold">{ row.Account.Username }</span>
+								if row.Account.UID == v.SelfID {
+									@pill("you", "muted")
+								}
+							</div>
+							if row.Account.DisplayName != "" {
+								<span class="block truncate text-[12px] text-ink-3">{ row.Account.DisplayName }</span>
+							}
+						</td>
+						<td class="px-4 py-2.5">
+							@pill(string(row.Account.Role), roleTone(row.Account.Role))
+						</td>
+						<td class="truncate px-4 py-2.5 text-ink-2 max-md:hidden">
+							if row.Account.LastLoginAt != nil {
+								{ relative(*row.Account.LastLoginAt) }
+							} else {
+								never
+							}
+						</td>
+						<td class="px-4 py-2.5 max-sm:hidden">
+							if row.Account.Disabled {
+								@pill("disabled", "fail")
+							} else if row.Note != "" {
+								@pill(row.Note, "warn")
+							}
+						</td>
+						@rowMenu(nav, accountActions(v, row))
+					</tr>
+				}
+			</tbody>
+		}
+		for _, row := range v.Accounts {
+			@formDialog("acct-edit-"+row.Account.UID, row.Account.Username) {
+				<form method="post" action={ templ.SafeURL("/admin/accounts/" + row.Account.UID) }>
+					@csrf(v.CSRF)
+					<div class="grid gap-4 p-5">
+						@invField("Display name", "", "") {
+							<input class={ invInputClass(false) } type="text" name="displayName" value={ row.Account.DisplayName } autocomplete="off"/>
+						}
+						@invField("Email", "", "") {
+							<input class={ invInputClass(false) } type="text" name="email" value={ row.Account.Email } autocomplete="off"/>
+						}
+						@invField("Role", "", "") {
+							<select name="role" class={ invInputClass(false) }>
+								for _, role := range v.Roles {
+									@roleOption(role, role == row.Account.Role)
+								}
+							</select>
+						}
+						<label class="flex items-center gap-2 text-[13.5px]">
+							<input class="size-4 accent-accent" type="checkbox" name="disabled" checked?={ row.Account.Disabled } disabled?={ row.Account.UID == v.SelfID }/>
+							Disabled
+						</label>
+					</div>
+					@dialogFooter("Save")
+				</form>
+			}
+			@formDialog("acct-pw-"+row.Account.UID, "Reset password · "+row.Account.Username) {
+				<form method="post" action={ templ.SafeURL("/admin/accounts/" + row.Account.UID + "/password") }>
+					@csrf(v.CSRF)
+					<div class="grid gap-4 p-5">
+						@invField("New password", fmt.Sprintf("At least %d characters. Ends every session of this account.", v.MinChars), "") {
+							<input class={ invInputClass(false) } type="password" name="password" autocomplete="new-password" required/>
+						}
+					</div>
+					@dialogFooter("Reset password")
+				</form>
+			}
+		}
+		@card("mt-4") {
+			@cardHead("Add an account", "")
+			<form method="post" action="/admin/accounts" class="grid gap-4 p-5">
+				@csrf(v.CSRF)
+				<div class="grid gap-4 sm:grid-cols-2">
+					@invField("Username", "Letters, digits, '.', '-' and '_'. Appears in the audit log.", "") {
+						<input class={ invInputClass(false) } type="text" name="username" placeholder="j.doe" required/>
+					}
+					@invField("Display name", "", "") {
+						<input class={ invInputClass(false) } type="text" name="displayName" placeholder="Jane Doe"/>
+					}
+					@invField("Email", "", "") {
+						<input class={ invInputClass(false) } type="text" name="email" placeholder="jane@example.com"/>
+					}
+					@invField("Password", fmt.Sprintf("At least %d characters. Replaced at first sign-in.", v.MinChars), "") {
+						<input class={ invInputClass(false) } type="password" name="password" autocomplete="new-password" required/>
+					}
+					@invField("Role", "", "") {
+						<select name="role" class={ invInputClass(false) }>
+							for _, role := range v.Roles {
+								@roleOption(role, role == "viewer")
+							}
+						</select>
+					}
+				</div>
+				<div>
+					<button class={ btnClass("primary") } type="submit">Create account</button>
+				</div>
+			</form>
+		}
+	}
+}
+
+// NextAdminOrganisationsPage manages organisations and memberships.
+templ NextAdminOrganisationsPage(nav Nav, v OrgAdminView) {
+	@NextLayout(nav) {
+		@pageHeader("Organisations", "") {
+			@adminTabs("organisations")
+		}
+		@notice(v.Notice, "ok")
+		if len(v.Organisations) == 0 {
+			@card("mb-4") {
+				@emptyState("users", "No organisation", "")
+			}
+		}
+		<div class="grid grid-cols-1 items-start gap-4 xl:grid-cols-2">
+			for _, org := range v.Organisations {
+				@card("") {
+					<header class="flex items-center justify-between gap-3 border-b border-line px-5 py-3.5">
+						<div class="min-w-0">
+							<h2 class="truncate text-[14px] font-semibold">{ org.Organisation.Name }</h2>
+							if s := firstNonEmpty(nonSame(org.Organisation.DisplayName, org.Organisation.Name), org.Organisation.Description); s != "" {
+								<span class="block truncate text-[12px] text-ink-3" title={ s }>{ s }</span>
+							}
+						</div>
+						if v.ClaimGoverned[org.Organisation.Name] {
+							<span title="Recomputed from a group claim at every sign-in: a change made here is reverted at that account's next sign-in.">
+								@pill("from single sign-on", "warn")
+							</span>
+						}
+					</header>
+					if len(org.Members) == 0 {
+						<p class="px-5 py-3 text-[13px] text-ink-3">No member</p>
+					} else {
+						<ul class="divide-y divide-line">
+							for _, m := range org.Members {
+								<li class="flex items-center gap-3 px-5 py-2">
+									<span class="min-w-0 flex-1 truncate font-medium">{ m.Username }</span>
+									<span class="font-mono text-[12.5px] text-ink-2">{ string(m.Role) }</span>
+									<form method="post" action={ templ.SafeURL("/admin/organisations/" + org.Organisation.UID + "/members/" + m.AccountID + "/delete") }>
+										@csrf(v.CSRF)
+										<button class="grid size-8 place-items-center rounded-md text-ink-3 hover:bg-sunken hover:text-fail" type="submit" title="Remove" aria-label={ "Remove " + m.Username }>
+											@icon("x", "size-4")
+										</button>
+									</form>
+								</li>
+							}
+						</ul>
+					}
+					<div class="flex flex-wrap items-center gap-2 border-t border-line px-5 py-3">
+						<form method="post" action={ templ.SafeURL("/admin/organisations/" + org.Organisation.UID + "/members") } class="flex flex-wrap items-center gap-2">
+							@csrf(v.CSRF)
+							<select name="account" class={ invInputClass(false) + " w-auto" } aria-label="Account">
+								for _, a := range v.Accounts {
+									@option(a.UID, a.Username, false)
+								}
+							</select>
+							<select name="role" class={ invInputClass(false) + " w-auto" } aria-label="Role">
+								for _, role := range v.Roles {
+									@option(string(role), string(role), role == "viewer")
+								}
+							</select>
+							<button class={ btnClass("secondary") } type="submit">Add or update</button>
+						</form>
+						<form class="ml-auto" method="post" action={ templ.SafeURL("/admin/organisations/" + org.Organisation.UID + "/delete") }>
+							@csrf(v.CSRF)
+							<button class={ btnClass("danger") } type="submit">Delete</button>
+						</form>
+					</div>
+				}
+			}
+		</div>
+		@card("mt-4") {
+			@cardHead("Add an organisation", "")
+			<form method="post" action="/admin/organisations" class="grid gap-4 p-5">
+				@csrf(v.CSRF)
+				<div class="grid gap-4 sm:grid-cols-3">
+					@invField("Name", "Lowercase DNS label. Used in URLs.", "") {
+						<input class={ invInputClass(false) } type="text" name="name" placeholder="platform" required/>
+					}
+					@invField("Display name", "", "") {
+						<input class={ invInputClass(false) } type="text" name="displayName" placeholder="Platform team"/>
+					}
+					@invField("Description", "", "") {
+						<input class={ invInputClass(false) } type="text" name="description"/>
+					}
+				</div>
+				<div>
+					<button class={ btnClass("primary") } type="submit">Create organisation</button>
+				</div>
+			</form>
+		}
+	}
+}
+
+// roleOption names the role; what it may do is its tooltip, so the select stays one word wide.
+templ roleOption(role model.Role, selected bool) {
+	<option value={ string(role) } title={ role.Describe() } selected?={ selected }>{ string(role) }</option>
+}

@@ -1,0 +1,184 @@
+# The "everything on" render, used by deploy/helm/render_test.go as the second
+# golden. It exercises every optional template and every branch the default
+# values leave off, so a template that only breaks when a feature is enabled
+# still breaks in CI rather than in someone's cluster.
+image:
+  repository: ghcr.io/schmitech-fr/krow
+  tag: v9.9.9-test
+  pullPolicy: Always
+
+imagePullSecrets:
+  - name: ghcr-login-secret
+
+resources:
+  requests:
+    cpu: 200m
+    memory: 256Mi
+  limits:
+    cpu: "2"
+    memory: 1Gi
+
+storage:
+  className: longhorn
+  size: 50Gi
+
+jobs:
+  namespace: batch-workloads
+  createNamespace: true
+  serviceAccountName: batch-runner
+  createServiceAccount: true
+  # On here, off in the default render: this file's job is to exercise every switch, and a value
+  # that is false in both goldens is a value whose template branch nobody has ever rendered.
+  networkPolicies: true
+
+catalog:
+  runtimes:
+    python-3.12.yaml: |
+      apiVersion: krow.dev/v1alpha1
+      kind: Runtime
+      metadata:
+        name: python-3.12
+        language: python
+        version: "3.12"
+      spec:
+        image:
+          repository: docker.io/library/python
+          digest: sha256:57cd7c3a7a273101a6485ba99423ee568157882804b1124b4dd04266317710de
+
+ingress:
+  enabled: true
+  className: traefik
+  host: krow.internal.example.com
+  annotations:
+    traefik.ingress.kubernetes.io/router.middlewares: infra-forward-auth@kubernetescrd
+  tls:
+    - secretName: krow-tls
+      hosts:
+        - krow.internal.example.com
+
+networkPolicy:
+  enabled: true
+  apiServerCIDR: 10.42.0.1/32
+  apiServerPort: 6443
+  ingressFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: traefik
+
+dbBackup:
+  enabled: true
+  schedule: "0 1 * * *"
+  retentionDays: 15
+  image: docker.io/alpine/sqlite:3.53.2
+  nfs:
+    server: nas.internal.example.com
+    path: /mnt/nas-backup/backup
+
+extraEnv:
+  - name: GOMEMLIMIT
+    value: 400MiB
+extraVolumes:
+  - name: extra-config
+    configMap:
+      name: krow-extra
+extraVolumeMounts:
+  - name: extra-config
+    mountPath: /etc/krow/extra
+    readOnly: true
+
+nodeSelector:
+  kubernetes.io/arch: amd64
+
+tolerations:
+  - key: workload
+    operator: Equal
+    value: batch
+    effect: NoSchedule
+
+affinity:
+  nodeAffinity:
+    preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 1
+        preference:
+          matchExpressions:
+            - key: topology.kubernetes.io/zone
+              operator: In
+              values: [a]
+
+# Accounts, single sign-on and the GitOps door — the three optional subsystems added since this
+# file was written. Every one of them renders extra objects or extra arguments, and the golden is
+# what makes a template that only breaks when a feature is enabled break in CI rather than in
+# somebody's cluster.
+auth:
+  enabled: true
+  secureCookie: true
+  bootstrapUsername: admin
+  existingSecret: krow-bootstrap
+  sessionIdle: 8h
+  trustedProxyCIDRs: 10.42.0.0/16
+  oidc:
+    issuer: https://login.example.com/realms/main
+    clientID: krow
+    clientSecret:
+      existingSecret: krow-oidc
+      key: KROW_OIDC_CLIENT_SECRET
+    redirectURL: https://krow.internal.example.com/login/sso/callback
+    scopes: profile,email,groups
+    usernameClaim: preferred_username
+    groupsClaim: groups
+    roleMap: admin=platform-sre,author=developers,operator=support
+    defaultRole: viewer
+    label: Sign in with Keycloak
+    only: false
+    caSecret:
+      name: keycloak-ca
+      key: ca.crt
+
+crd:
+  enabled: true
+  namespace: ""
+
+# On here and off in the default render, for the reason stated above `jobs.networkPolicies`: a
+# switch that is false in both goldens is a template branch nobody has ever rendered. The ARC
+# namespace is the one where that matters most — it carries a deliberate PodSecurity relaxation, a
+# NetworkPolicy whose `except` list is the whole control, and a quota, and all three belong under
+# the golden diff. This is the containment around ARC and the read-only Role that lets krow archive
+# what it runs.
+#
+# **THE ARC CONTROLLER SUBCHART STAYS OFF HERE, DELIBERATELY**, which is the one exception to the rule
+# above and is worth the four lines it takes to say why.
+#
+# The rule is about krow's *template branches*. `arc.enabled` is one and is on. `arcController.
+# install` is not: it renders nothing krow wrote, it renders GitHub's chart verbatim out of
+# charts/. Turning it on here would add ARC's whole object set — a ~130-rule ClusterRole, a
+# Deployment, Roles and bindings — to
+# rendered-full.yaml, and that golden exists to be *read as a diff*. A review surface where most of
+# the lines are vendored and nobody here can change them is one people stop reading, and every ARC
+# bump would then produce a thousand-line diff in a krow golden that says nothing about krow.
+#
+# What the subchart gets instead is targeted: TestTheControllerRendersItsCRDsAndItsDeployment and
+# the guard tests beside it assert what krow actually decided, by value, without pinning five hundred
+# lines of somebody else's YAML. (The runner scale sets were removed from this chart in 2026-11.)
+arc:
+  enabled: true
+
+  # The -arc-repositories flag, under the golden for the same reason everything else here is: a
+  # branch that is false in both renders is one nobody has ever rendered.
+  #
+  # What this covers is the join
+  # between the helper and the Deployment — that the flag reaches the container at all, with its
+  # value intact and not as a bare switch — which is the part a template edit breaks silently.
+  #
+  # Two entries and not one, because one pair cannot show a separator. The comma between them is the
+  # flag's grammar, and a helper that stopped joining would still render a plausible single pair.
+  repositories:
+    krow-runners: https://github.com/schmitech-fr/krow
+    notes-runners: https://github.com/acme/notes
+
+cache:
+  enabled: true
+  organisations:
+    - name: platform
+    - name: data
+      size: 50Gi
+      storageClass: longhorn

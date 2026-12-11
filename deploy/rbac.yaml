@@ -1,0 +1,361 @@
+# Minimal RBAC for krow. Three namespaces, two bindings, no cluster-scoped grant.
+#
+#   krow-system  the product runs here and needs nothing from the API server in it
+#   krow-jobs    the product writes here; the jobs run here
+#   krow-arc     ARC runs runners here; krow only READS. Optional — omit the whole
+#                block at the end if you do not archive GitHub Actions runs.
+#
+# What krow deliberately CANNOT do, and why it matters more than what it can:
+#   - no verbs at all on rbac.authorization.k8s.io. krow creates ServiceAccounts but
+#     cannot bind a Role to one, so an account it creates has exactly zero
+#     permissions. There is no privilege-escalation path through this product.
+#   - no create/update/delete on secrets, and no `get` either (but see the optional
+#     block at the end).
+#   - no pods/exec, no pods/attach, no pods/portforward: krow executes nothing.
+#   - no deployments, statefulsets, daemonsets: it emits batch workloads only.
+#   - nothing cluster-scoped. Multi-cluster and cluster-wide reads are KubeCron's
+#     job, not this product's.
+#   - no write on its own input: read on the custom resources, write only on their
+#     status. That one has a switch, and until 2026-09-08 this file did not mention
+#     the resources at all — see the krow.dev block near the end, which is the
+#     largest grant here and was the one a reader of this file could not see.
+#
+# Duplicate the Role and RoleBinding per namespace krow is allowed to write to. That
+# duplication is the feature: the blast radius of this product is a list of
+# namespaces someone had to type.
+#
+# krow-arc is the exception that proves it: krow is granted nothing there but reads,
+# so it is a namespace someone had to type in order to be *watched*, not written.
+
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: krow-system
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: krow-jobs
+  labels:
+    # Emitted pods are runAsNonRoot + drop ALL + seccomp RuntimeDefault, so the
+    # restricted profile is enforceable rather than aspirational.
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: krow
+  namespace: krow-system
+---
+# The workload-namespace Role: everything krow does, does it here.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: krow
+  namespace: krow-jobs
+rules:
+  # Emit and manage the workloads. update/patch is for a definition edit, which
+  # rewrites the one CronJob; delete is for removing a definition's CronJob and for
+  # cancelling a run. There is no verb here that runs on a schedule: the CronJob is
+  # applied once and kube-controller-manager does the rest.
+  - apiGroups: ["batch"]
+    resources: ["cronjobs", "jobs"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+
+  # The archive watcher. Read-only: it observes terminations, it does not cause them.
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+
+  # Code and parameter ConfigMaps. No update: they are immutable and named by content
+  # hash, so a change is a new object. delete is for garbage-collecting the ones no
+  # live workload references any more.
+  #
+  # `patch` is here because the library mirror re-labels an object it already wrote, and
+  # the verb the client issues has to be the verb the grant names: `PutProject` once called
+  # `Update` against a grant with no `update`, so every repository edit was refused, logged
+  # and swallowed — the cluster's copy of the library described every repository as it was
+  # first registered. There is no `update`, deliberately.
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["get", "list", "watch", "create", "patch", "delete"]
+
+  # Secret EXISTENCE checks only.
+  #
+  # RBAC cannot express "metadata but not data", so this grant does technically
+  # permit reading secret values. The restriction is enforced one level up, in the
+  # client: krow uses a metadata-only informer (PartialObjectMetadata via the
+  # metadata client), whose Go type has no Data field. There is nowhere in the
+  # process for a secret value to land, which is the property the README claims and
+  # which is checkable by grepping for corev1.Secret — it appears nowhere.
+  #
+  # If that is still too much for your threat model, drop this rule and start krow
+  # with --secret-validation=off. You lose the "this Secret does not exist" error at
+  # save time and the "a Secret you reference was deleted" badge; the job then fails
+  # at pod creation with CreateContainerConfigError, which the archive still records.
+  # NO `get`, and this file said otherwise until 2026-09-06 — the chart has never granted
+  # it. The distinction is not cosmetic: `get` on a named Secret returns its `data`, so a
+  # reference manifest claiming krow holds it described a product that could read every
+  # credential in the namespace. `list`/`watch` return the objects too, which is the
+  # honest weakening this file's own note below is about; what they do not do is let a
+  # request name one. Existence is all krow asks.
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["list", "watch"]
+
+  # The job ServiceAccount. create so the UI can offer "create a dedicated account
+  # for this definition"; harmless because krow holds no rbac verbs and therefore
+  # cannot grant that account anything.
+  - apiGroups: [""]
+    resources: ["serviceaccounts"]
+    verbs: ["get", "list", "watch", "create"]
+
+  # Validate a dependency-cache claim exists and is bound before emitting a manifest
+  # that mounts it. Read-only: krow does not provision storage.
+  #
+  # No `watch`: this is asked once, at save time, about one named claim. A watch would be
+  # a standing subscription to every PVC in the namespace for an answer nobody is waiting
+  # for.
+  - apiGroups: [""]
+    resources: ["persistentvolumeclaims"]
+    verbs: ["get", "list"]
+
+  # The restrictive default NetworkPolicy shipped with every emitted workload.
+  #
+  # `patch` and not `update`, matching configmaps above and for the same reason: the
+  # applier patches. A verb granted that no method issues is a verb nobody can justify
+  # when it is next read.
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["networkpolicies"]
+    verbs: ["get", "list", "watch", "create", "patch", "delete"]
+
+  # READ, not write, and this file had it backwards. krow emits no Events; it reads the
+  # namespace's own — the ones the scheduler, the kubelet and the Job controller write —
+  # so a definition page can explain a pod that never started. FailedScheduling and
+  # ErrImagePull are answers only Kubernetes has, and without them the screen can say a
+  # run did not happen and not why.
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: krow
+  namespace: krow-jobs
+subjects:
+  - kind: ServiceAccount
+    name: krow
+    namespace: krow-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: krow
+---
+# Job identity. Never the product's account: a job that could reach the API server
+# with krow's token could create CronJobs, which would make every job a potential
+# scheduler. This account has no RoleBinding at all and emitted pods set
+# automountServiceAccountToken: false, so the token is not even mounted.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: krow-job-default
+  namespace: krow-jobs
+automountServiceAccountToken: false
+---
+# The repository sync Job's identity (chart: repoSync.enabled, on by default).
+#
+# krow emits a Job that clones a library repository with its credential and writes its host_vars and
+# group_vars into the ConfigMap krow-repo-vars-<repository>; the inventory screens read that ConfigMap.
+# This account is the only one an emitted pod runs with a token, and ConfigMaps are all it can touch.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: krow-repo-sync
+  namespace: krow-jobs
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: krow-repo-sync
+  namespace: krow-jobs
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["create", "get", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: krow-repo-sync
+  namespace: krow-jobs
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: krow-repo-sync
+subjects:
+  - kind: ServiceAccount
+    name: krow-repo-sync
+    namespace: krow-jobs
+---
+# OPTIONAL — the ARC namespace, only if you archive GitHub Actions runs.
+#
+# krow runs no runners. ARC does, and ARC keeps no history or logs, so krow watches
+# the pods it creates and archives them. Everything below is read: there is no
+# create, update, patch or delete on anything, which is what stops a compromise of
+# the product reaching into the namespace that runs a pull request's code, and stops
+# it forging history there either.
+#
+# Skip this whole block and start krow without -arc-namespace if you do not want it.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: krow-arc
+  labels:
+    # baseline, NOT restricted. A runner writes to its own filesystem, and the
+    # container modes that build images need privileges restricted forbids — so
+    # restricted here is a workflow whose pod never starts. It is not privileged
+    # either: that is the line this namespace draws.
+    pod-security.kubernetes.io/enforce: baseline
+    pod-security.kubernetes.io/enforce-version: latest
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: krow-arc
+  namespace: krow-arc
+rules:
+  # The archiving informer. No `get`: a single-object pod read is answered from the
+  # informer's cache, so granting it would widen the Role for a call nothing makes.
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["list", "watch"]
+  # The output. Pods().GetLogs is a `get` on the log subresource; without it the runs
+  # archive empty and the only sign is an RBAC line in krow's own log.
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+
+  # THERE IS NO RULE ON actions.github.com HERE, and the absence is the decision.
+  #
+  # ARC's EphemeralRunner is named after the runner pod and carries the repository, the
+  # workflow run id and the job's display name — a link from an archived run straight to
+  # its Actions run page, for one `get` on a name krow already knows. That rule was
+  # written and then withdrawn. At ARC 0.12.1 the controller also writes GitHub's
+  # just-in-time runner config to `status.runnerJITConfig`, and builds the runner's
+  # Secret *from that field*: the CR is the primary copy of a live credential and the
+  # Secret is the copy. RBAC cannot grant part of an object — the status subresource is
+  # not a separate read and a plain GET returns all of it — so every version of that
+  # rule hands krow a credential it could use to register as the runner and take its job.
+  #
+  # "krow never stores or reads a secret value" does not get an exception for a
+  # convenience link. krow links to the repository's Actions page instead, from a flag
+  # the chart derives from values it already holds (-arc-repositories), which needs no
+  # read of any kind. If you are about to add this rule for a later feature: this is the
+  # paragraph to answer first.
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: krow-arc
+  namespace: krow-arc
+subjects:
+  # The identity stays in krow-system; only the grant crosses.
+  - kind: ServiceAccount
+    name: krow
+    namespace: krow-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: krow-arc
+---
+# The custom-resource namespace — OPTIONAL, and the largest grant in this file.
+#
+# Only needed with --crd. Omit this Role and its binding if you do not declare
+# repositories and inventories as Kubernetes objects; krow then takes them from its own
+# screens only and needs nothing here. Job templates are always authored on the screens:
+# the Definition and Runtime kinds were removed on 2026-11-17.
+#
+# It lives in krow-system rather than krow-jobs, and that split is the point: declaring
+# a fleet means writing *here*, while running a job means writing *there*. Two different
+# permissions.
+#
+# What is granted below is READ on the spec and WRITE on the status, nothing else.
+# Argo CD, a pipeline or a person owns the spec, and krow owns only its own verdict on
+# it.
+#
+# `status` is a subresource on purpose. A controller reconciling the spec and krow
+# reporting on it are then two endpoints with two resourceVersions; without that split
+# every status write would look to Argo CD like drift it should revert, and the two
+# would fight for ever. `update` and not `patch`: the reconcilers call UpdateStatus and
+# nothing issues a Patch.
+#
+# There is no switch that widens this. crd.authoring used to add create/update/delete so the
+# screens could write the specs; it was removed, because two writers for one object is a
+# fight krow cannot detect.
+#
+# `credentials` is absent and always will be. A credential *is* a Secret krow created,
+# so a custom resource would have to name that Secret or carry its value, and both are
+# refused by construction. GitOps over credentials belongs to External Secrets or
+# Sealed Secrets, beside krow.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: krow-definitions
+  namespace: krow-system
+rules:
+  # The two library kinds: the git repositories a job clones from, and the fleets a
+  # play runs against. Both are pure configuration — a repository names a credential
+  # rather than holding one, and a host key is public by construction, since every
+  # client is handed one on connect.
+  - apiGroups: ["krow.dev"]
+    resources: ["inventories", "projects"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["krow.dev"]
+    resources: ["inventories/status", "projects/status"]
+    verbs: ["get", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: krow-definitions
+  namespace: krow-system
+subjects:
+  - kind: ServiceAccount
+    name: krow
+    namespace: krow-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: krow-definitions
+---
+# OPTIONAL — only if you enable --allow-secret-creation.
+#
+# This is a deliberate downgrade of the guarantee in the README, not an oversight.
+# With it, the UI can create a git-credentials Secret from a form: the value is read
+# from the request, POSTed straight to the API server and dropped. It is never
+# written to SQLite, never logged, never rendered back into a page, and there is no
+# read path for it — krow keeps using the metadata-only client everywhere else, so
+# it cannot read back what it wrote.
+#
+# The guarantee changes from "krow never handles a secret value" to "krow never
+# stores or reads a secret value; it can forward one, once, when you explicitly ask
+# it to". Default is off. If you want the strong version, leave this commented out
+# and create git credentials with kubectl or External Secrets Operator; the UI then
+# only offers a picker over Secrets that already exist.
+#
+# apiVersion: rbac.authorization.k8s.io/v1
+# kind: Role
+# metadata:
+#   name: krow-secret-writer
+#   namespace: krow-jobs
+# rules:
+#   - apiGroups: [""]
+#     resources: ["secrets"]
+#     verbs: ["create"]
+#     # No update, no delete: krow can add a credential, never overwrite or destroy
+#     # one it did not create. Rotation stays a deliberate act outside the product.

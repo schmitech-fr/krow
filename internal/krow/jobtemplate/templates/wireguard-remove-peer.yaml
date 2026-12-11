@@ -1,0 +1,29 @@
+apiVersion: krow.dev/v1alpha1
+kind: JobTemplate
+metadata:
+  name: wireguard-remove-peer
+spec:
+  displayName: WireGuard, remove a peer
+  description: >-
+    Reads the peer's public key, removes it from the interface, saves the config and deletes
+    /etc/wireguard/client/peer-NAME/. Fails cleanly when the peer does not exist rather than
+    half-removing one.
+  runtime: ansible-2.21
+  entrypoint: playbooks/wireguard-remove.yml
+  credentials: [machine-identity]
+  parameters:
+    - name: newwireguard
+      type: string
+      required: true
+      description: Name of the peer to remove. Keeps the playbook's own variable name.
+  execution:
+    backoffLimit: 0
+    activeDeadlineSeconds: 600
+    ttlSecondsAfterFinished: 86400
+  resources:
+    cpuRequest: 50m
+    cpuLimit: 500m
+    memoryRequest: 128Mi
+    memoryLimit: 512Mi
+  network:
+    egressMode: https

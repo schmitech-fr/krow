@@ -1,0 +1,126 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended",
+    ":semanticCommits",
+    ":dependencyDashboard"
+  ],
+  "timezone": "Europe/Paris",
+  "schedule": [
+    "before 6am on monday"
+  ],
+  "prConcurrentLimit": 5,
+  "labels": [
+    "dependencies"
+  ],
+  "packageRules": [
+    {
+      "description": "The k8s libraries are released as one set. Mixing minors across client-go, api and apimachinery is how you get a type that satisfies no interface, so they land as one PR or not at all.",
+      "matchPackageNames": [
+        "k8s.io/**"
+      ],
+      "groupName": "kubernetes libraries",
+      "separateMajorMinor": false
+    },
+    {
+      "description": "golang.org/x/* are transitive here and low-risk. Batched so the dashboard stays readable.",
+      "matchPackageNames": [
+        "golang.org/x/**"
+      ],
+      "groupName": "golang.org/x"
+    },
+    {
+      "description": "templ generates Go files that are committed. A bump needs `go tool templ generate` re-run and the diff reviewed — CI catches a stale one, but only a human can regenerate it, so this never merges on its own.",
+      "matchPackageNames": [
+        "github.com/a-h/templ"
+      ],
+      "automerge": false,
+      "addLabels": [
+        "needs-codegen"
+      ]
+    },
+    {
+      "description": "The runtime catalog pins upstream images by digest, and those digests are what every job of that runtime executes. One PR per runtime rather than a batch, so a broken base image is one revert instead of a bisect, and never automerged.",
+      "matchFileNames": [
+        "catalog/*.yaml"
+      ],
+      "automerge": false,
+      "addLabels": [
+        "runtime-catalog"
+      ]
+    },
+    {
+      "description": "GitHub Actions and the Dockerfile base images. Safe to batch.",
+      "matchManagers": [
+        "github-actions",
+        "dockerfile"
+      ],
+      "groupName": "build tooling"
+    },
+    {
+      "description": "The sqlite3 CLI the archive backup runs (deploy/helm/krow/values.yaml, dbBackup.image). The one image in the chart that is not krow's own, because distroless has no shell — pinned to a version tag rather than a digest, so this is an ordinary bump.",
+      "matchPackageNames": [
+        "alpine/sqlite",
+        "docker.io/alpine/sqlite"
+      ],
+      "groupName": "backup tooling"
+    }
+  ],
+  "customManagers": [
+    {
+      "description": "Teach Renovate to read the runtime catalog. Each entry records a repository, the tag the digest was observed on, and the digest the emitter actually writes — the tag says what to re-check, the digest is what gets updated.",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^catalog/.*\\.yaml$/"
+      ],
+      "matchStrings": [
+        "repository:\\s*(?<depName>\\S+)\\s*\\n(?:\\s*#[^\\n]*\\n)*\\s*tag:\\s*\"?(?<currentValue>[^\"\\s]+)\"?\\s*\\n\\s*digest:\\s*(?<currentDigest>sha256:[a-f0-9]+)"
+      ],
+      "datasourceTemplate": "docker"
+    },
+    {
+      "description": "The git clone image is pinned in Go source, not in the catalog: it is the emitter's own dependency rather than an operator's choice.",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^internal/krow/emit/code\\.go$/"
+      ],
+      "matchStrings": [
+        "DefaultGitImage = \"(?<depName>[^\"@]+)@(?<currentDigest>sha256:[a-f0-9]+)\""
+      ],
+      "currentValueTemplate": "latest",
+      "datasourceTemplate": "docker"
+    },
+    {
+      "description": "The SAME git clone image, pinned a second time as the chart's jobs.gitImage default. The key is not named `image`, so the helm-values manager does not see it — and the chart value is what actually reaches the cluster, so a Go-side bump alone would leave every deployed install cloning with the old digest while the source claimed otherwise. Same depName as the rule above, so Renovate moves both in one branch.",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^deploy/helm/krow/values\\.yaml$/"
+      ],
+      "matchStrings": [
+        "gitImage:\\s*(?<depName>[^\\s@]+)@(?<currentDigest>sha256:[a-f0-9]+)"
+      ],
+      "currentValueTemplate": "latest",
+      "datasourceTemplate": "docker"
+    },
+    {
+      "description": "The ARC runner image, pinned in the vendored scale set's values (arcRunnerSet.template.spec.containers[0].image). The helm-values manager cannot see it: that manager looks for an `image` key shaped as repository/tag, and this one is a plain string inside a container array it does not walk — the same reason jobs.gitImage needed a rule of its own. A tag rather than a digest here is deliberate and stated at the value: the runner self-updates within a major line, so the tag is a floor. Anchored on the repository so it cannot match any other `image:` in this file. The two VENDORED CHART VERSIONS are deliberately not tracked — see the note in Chart.yaml: Renovate can bump the number in a dependency entry but cannot re-vendor charts/, so such a PR would leave the declared version and the vendored one disagreeing. TestTheVendoredChartsAreTheVersionChartYamlDeclares fails on exactly that.",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^deploy/helm/krow/values\\.yaml$/"
+      ],
+      "matchStrings": [
+        "image:\\s*(?<depName>ghcr\\.io/actions/actions-runner):(?<currentValue>[^\\s\"]+)"
+      ],
+      "datasourceTemplate": "docker"
+    }
+  ],
+  "vulnerabilityAlerts": {
+    "addLabels": [
+      "security"
+    ],
+    "schedule": [
+      "at any time"
+    ]
+  },
+  "osvVulnerabilityAlerts": true
+}

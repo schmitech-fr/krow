@@ -1,0 +1,443 @@
+# Runtime catalog entry. Data, not code.
+#
+# The runtime krow borrows its vocabulary from. The README says Ansible is "one runtime among
+# many" and this file is what makes that true rather than a claim: playbooks run through the same
+# emitter, the same archive and the same authoring form as a Python snippet, and adding this
+# needed no change to any of them.
+#
+# What AWX built around Ansible and krow does not: an inventory service, a credential vault, a
+# task queue, a callback receiver, a mesh. An inventory here is a file in the repository the
+# playbook came from; a credential is a Kubernetes Secret projected as a file; the queue is
+# Kubernetes.
+#
+# Digest resolved from docker.io/alpine/ansible:2.21.0 on 2026-07-25. That tag was identical to
+# :latest at the time, so the version tag is recorded instead — a moving tag tells the refresh
+# job nothing about what it should be re-checking.
+apiVersion: krow.dev/v1alpha1
+kind: Runtime
+metadata:
+  name: ansible-2.21
+  displayName: Ansible 2.21
+  language: ansible
+  version: "2.21"
+  icon: "An"
+  color: "#ee0000"
+
+spec:
+  image:
+    repository: docker.io/alpine/ansible
+    tag: 2.21.0
+    digest: sha256:9ea5ea913f904c9cb2488fc1c88e24e12fa6822d6a4acb6b0fd17a4a53f0f5c6
+
+  workingDir: /workspace
+  codeMountPath: /krow/code
+  fileExtension: .yml
+
+  # ansible-playbook, exec form, with the playbook as an argv element. Never a shell string: an
+  # extra-var value can then never become a shell token, which matters more here than elsewhere
+  # because these values routinely come from a launch prompt.
+  command: ["ansible-playbook"]
+  argsTemplate: ["{{ .CodePath }}"]
+
+  # Declaring this is what makes the runtime accept an inventory at all: a definition that carries
+  # one is refused on runtimes without it. The path is the fixed mount the emitter documents
+  # (emit.InventoryMountDir/InventoryFile); declaring the hosts also opens SSH (22) to their
+  # resolved addresses in the job's NetworkPolicy — the declaration is the network opt-in.
+  #
+  # Shorthand for a contribution with `when: inventory`, desugared by the catalog loader. The long
+  # form is below for everything that needs more than an argv template.
+  # No longer the shorthand, because this runtime now needs more from an inventory than an argv
+  # template: it needs the host keys that sit beside the host list in the same mount. The long form
+  # below carries both. `inventoryArgs` remains the right shape for a runtime that only takes a file.
+
+  # The conditional half of the command line. See internal/krow/model/contribution.go for why this is
+
+  # one generic mechanism rather than four Ansible-shaped descriptor fields — this file is the reason
+  # it exists, and it is also the test of it: everything below used to require emitter changes.
+  contributions:
+    # ------------------------------------------------------------------------------------------
+    # The inventory: the host list, and the host keys that verify the machines in it.
+    #
+    # Both, from one mount, and that pairing is the whole point of the object. known_hosts used to
+    # be a key of the machine credential below, which put it in a Secret krow can never read back —
+    # so a file keyed on `edge-01` when the play connects to `10.42.7.11` was correct in every
+    # visible way, failed against every host, and could not be contradicted by any screen. Reported
+    # twice from a real cluster with the documentation followed exactly.
+    #
+    # UserKnownHostsFile renders **only when there is a file**. An inventory that has never been
+    # scanned mounts one key, not two, and pointing ssh at a path that does not exist fails every
+    # host with "Host key verification failed" — the same failure by a new route. The emitter leaves
+    # KnownHostsPath empty in that case and the screens are where somebody is told to scan.
+    #
+    # ANSIBLE_SSH_COMMON_ARGS and not ANSIBLE_SSH_ARGS: that one is already set in spec.env below,
+    # and Kubernetes merges an env list by name — two entries for one variable is a pod the
+    # apiserver refuses whole. Ansible appends both, so both apply.
+    - name: inventory
+      when: inventory
+      args: ["-i", "{{ .InventoryPath }}"]
+
+    # The host keys, as a separate condition — `when: inventory-host-keys` — and the separation is
+    # load-bearing rather than tidy. `-i <file>` is right whenever there is an inventory; pointing ssh
+    # at a known_hosts is right only when the inventory has one. An inventory registered but never
+    # scanned has none, and `-o UserKnownHostsFile=` with an empty value makes ssh verify against
+    # nothing and fail every host — the same failure this object exists to end, by a new route.
+    - name: inventory-host-keys
+      when: inventory-host-keys
+      env:
+        - name: ANSIBLE_SSH_COMMON_ARGS
+          value: "-o UserKnownHostsFile={{ .KnownHostsPath }} -o IdentitiesOnly=yes"
+
+    # ------------------------------------------------------------------------------------------
+    # The machine credential, end to end.
+    #
+    # This is what "krow supports Ansible" has to mean. The credential type existed, the form
+    # collected a username, a key and known_hosts — and nothing connected any of it to the pod, so an
+    # author had to add a file-mode secret reference, invent a mount path, and set
+    # ANSIBLE_PRIVATE_KEY_FILE and ANSIBLE_REMOTE_USER by hand. Four decisions this file already
+    # knows the answers to, each one an authentication failure at the first run when guessed wrong.
+    #
+    # Now the author picks a credential. Where it lands, which flag names it and which variable
+    # carries the user are declared here, once.
+    # ------------------------------------------------------------------------------------------
+    - name: machine-identity
+      when: credential
+      credentialType: ssh
+      label: Machine credential
+      description: >-
+        The SSH identity this play logs in with. krow projects it as files under
+        /krow/credentials/machine-identity with mode 0400 and points ansible-playbook at them.
+      keys:
+        - key: ssh-privatekey
+          as: file
+          required: true
+          # --private-key rather than ANSIBLE_PRIVATE_KEY_FILE: both work, and a flag is visible in
+          # the emitted manifest and in `ps` inside the pod, which is what somebody debugging a
+          # failed run is looking at. The path is a path, never the key.
+          args: ["--private-key={{ .CredentialFile }}"]
+        - key: username
+          as: env
+          required: true
+          # Through the environment, from a secretKeyRef the kubelet resolves — so the login name
+          # never passes through krow. Required because without it ssh connects as the container's
+          # own user, `nobody`, which exists on no target host.
+          envName: ANSIBLE_REMOTE_USER
+        - key: become-password
+          as: file
+          # Optional: most plays either do not escalate or escalate without a password. Ansible reads
+          # this file itself, so there is no flag — and a file rather than --become-password-file for
+          # the same reason the vault password is a file: an argv element is visible in `ps`.
+          env:
+            - name: ANSIBLE_BECOME_PASSWORD_FILE
+              value: "{{ .CredentialFile }}"
+
+    # ------------------------------------------------------------------------------------------
+    # ansible-vault.
+    #
+    # Without this, a playbook repository with encrypted group_vars does not run. Not "runs badly" —
+    # ansible-playbook stops at the first encrypted file it cannot decrypt. A good half of real
+    # playbook repositories have them.
+    # ------------------------------------------------------------------------------------------
+    - name: vault-password
+      when: credential
+      credentialType: vault-password
+      label: Vault password
+      description: >-
+        Decrypts ansible-vault content in the playbook repository. Projected as a 0400 file and
+        passed with --vault-password-file — never as an environment variable, which every process in
+        the pod can read.
+      keys:
+        - key: vault-password
+          as: file
+          required: true
+          args: ["--vault-password-file={{ .CredentialFile }}"]
+
+    # ------------------------------------------------------------------------------------------
+    # Operating flags.
+    #
+    # "Replay this play on those three hosts, in check mode" is *the* operational gesture of Ansible,
+    # and AWX exposes every one of these as prompt-on-launch on each job template. Before this, using
+    # one meant overriding Command/Args — which means losing the inventory flag and the rendered
+    # parameters, i.e. giving up the inventory in order to limit it.
+    #
+    # promptOnLaunch on all of them: each is a decision about *this* run. A value set here is frozen
+    # into the CronJob for scheduled occurrences and offered pre-filled on the launch screen, where
+    # changing it affects that run alone and does not touch the definition's spec hash.
+    # ------------------------------------------------------------------------------------------
+    - name: limit
+      when: option
+      type: string
+      label: Limit
+      description: >-
+        Restrict the play to these hosts or groups, comma-separated — ansible's --limit. A host not
+        in the declared inventory is not reachable whatever this says: the NetworkPolicy is built
+        from the inventory, not from this.
+      promptOnLaunch: true
+      args: ["--limit={{ .Value }}"]
+    - name: tags
+      when: option
+      type: string
+      label: Tags
+      description: "Run only tasks with these tags, comma-separated."
+      promptOnLaunch: true
+      args: ["--tags={{ .Value }}"]
+    - name: skip-tags
+      when: option
+      type: string
+      label: Skip tags
+      description: "Skip tasks with these tags, comma-separated."
+      promptOnLaunch: true
+      args: ["--skip-tags={{ .Value }}"]
+    - name: check
+      when: option
+      type: bool
+      label: Check mode
+      description: >-
+        Report what would change without changing it. Modules that do not implement check mode are
+        skipped, so a clean check run is evidence and not proof.
+      promptOnLaunch: true
+      args: ["--check"]
+    - name: diff
+      when: option
+      type: bool
+      label: Show diffs
+      description: >-
+        Print the before/after of every file a task changes. Worth pairing with check mode; on its
+        own against a real run it makes the log considerably longer.
+      promptOnLaunch: true
+      args: ["--diff"]
+    - name: forks
+      when: option
+      type: int
+      label: Forks
+      description: >-
+        How many hosts to act on at once. Ansible's default is 5, which is the wrong number for both
+        a fleet of 200 and a single host.
+      promptOnLaunch: true
+      args: ["--forks={{ .Value }}"]
+    - name: verbosity
+      when: option
+      type: choice
+      options: ["-v", "-vv", "-vvv", "-vvvv"]
+      label: Verbosity
+      description: >-
+        Ansible's -v levels. -vvvv includes connection debugging, which is what tells an SSH failure
+        apart from an authentication one — and prints the whole command line of every ssh it runs.
+      promptOnLaunch: true
+      args: ["{{ .Value }}"]
+
+  env:
+    # Ansible writes to $HOME (~/.ansible) on every run, and the emitted pod has a read-only
+    # root filesystem. Pointing HOME at the writable /tmp below is what keeps that from failing
+    # on the first task rather than at the end.
+    - name: HOME
+      value: /tmp
+    - name: ANSIBLE_LOCAL_TEMP
+      value: /tmp/.ansible/tmp
+    # The target side of the same problem: LOCAL_TEMP is the controller's, REMOTE_TMP is the one every
+    # task needs on the host it runs against. For `connection: local` that host is this container,
+    # whose uid has no home, so `~/.ansible/tmp` became `/.ansible/tmp` on a read-only rootfs and
+    # every task died with "Failed to create temporary directory". Without this the runtime could not
+    # run a localhost play at all — which is how Ansible talks to a cloud API through a collection.
+    - name: ANSIBLE_REMOTE_TMP
+      value: /tmp/.ansible/tmp
+    # Retry files are written next to the playbook, which is mounted read-only. Ansible logs a
+    # warning and continues, but the warning is noise in every archived run.
+    - name: ANSIBLE_RETRY_FILES_ENABLED
+      value: "False"
+    # The archive stores output as text and the UI renders it in a <pre>. ANSI colour codes
+    # would be stored verbatim and displayed as escape sequences, so they are turned off at the
+    # source rather than stripped later.
+    - name: ANSIBLE_FORCE_COLOR
+      value: "0"
+    - name: NO_COLOR
+      value: "1"
+    # Unbuffered, so a job killed by activeDeadlineSeconds does not lose its last lines — the
+    # same reason the Python runtime sets PYTHONUNBUFFERED.
+    - name: PYTHONUNBUFFERED
+      value: "1"
+    # Host key checking stays ON. Ansible's own default is to prompt, which in a batch pod means
+    # hanging until the deadline fires; disabling it would make every ssh connection trust
+    # whatever answered the DNS lookup. The third option is the right one: fail unless a
+    # known_hosts is supplied, which the inventory carries — see the two inventory contributions
+    # above. A runtime that checks host keys and an inventory that has none is refused at authoring.
+    - name: ANSIBLE_HOST_KEY_CHECKING
+      value: "True"
+    - name: ANSIBLE_SSH_ARGS
+      value: "-o ControlMaster=no -o BatchMode=yes"
+
+  # A playbook, and an inventory to go with it. Two examples because they are two languages.
+  example: |
+    - name: Converge
+      hosts: all
+      gather_facts: true
+      tasks:
+        - name: Report who we reached
+          ansible.builtin.debug:
+            msg: "{{ inventory_hostname }} is up, target_env={{ target_env | default('staging') }}"
+
+        # Everything this play prints is captured, and the PLAY RECAP at the end becomes the
+        # per-host table on the run page.
+        - name: Make sure a marker file exists
+          ansible.builtin.file:
+            path: /tmp/krow-converged
+            state: touch
+            mode: "0644"
+  inventoryExample: |
+    # One host per line is already valid INI. Groups go in [brackets], and ansible_host= is what
+    # krow opens SSH to — declaring these is what puts port 22 in the job's NetworkPolicy.
+    #
+    # Addresses rather than names if you can: krow resolves names at apply time, so a name that
+    # does not resolve fails the save rather than the play.
+    [edge]
+    edge-01 ansible_host=10.42.7.11
+    edge-02 ansible_host=10.42.7.12
+
+  parameters:
+    # Extra vars, one argv element each: `--extra-vars={"name": value}`. This is the case
+    # ParameterStyleArgs exists for, and why ArgTemplate renders into a single element rather
+    # than a string — `-e name=value` as one token would be a different flag.
+    #
+    # JSON and not `name=value`, so a parameter arrives with its declared type, as an AWX survey's
+    # answers do: a bool is true or false, an int a number, the rest strings. The key=value form made
+    # every value a string, and the string "false" is true in Jinja — a migrated playbook's
+    # `{{ not prune_all_images }}` was false on every default run. Exec-form argv still: the JSON is
+    # one element, never a shell string. Anything structured belongs in a vars file in the repository.
+    style: args
+    argTemplate: "--extra-vars={{ .JSON }}"
+    # Ansible templates extra vars, so a value typed at launch must not hold Jinja: whoever may only
+    # launch would otherwise run code beside the template's credentials. AWX refuses it in survey
+    # answers too. A default saved on the template is the author's and passes.
+    refuseAtLaunch: ["{{", "{%", "{#"]
+
+  dependencies:
+    # Collections and roles, installed by an init container before the playbook runs. Same shape
+    # as pip and npm: the user lists what they want, one requirement per line, and each becomes
+    # its own argv element.
+    manager: galaxy
+    image:
+      repository: docker.io/alpine/ansible
+      tag: 2.21.0
+      digest: sha256:9ea5ea913f904c9cb2488fc1c88e24e12fa6822d6a4acb6b0fd17a4a53f0f5c6
+    # -p rather than a requirements.yml: krow installs the list the user declared and does not
+    # read or write a manifest inside their repository. --force so a re-run in a fresh emptyDir
+    # is not confused by a partially populated target.
+    installCommand:
+      - ansible-galaxy
+      - collection
+      - install
+      - --force
+      - -p
+      - "{{ .DepsDir }}"
+    targetDir: /collections
+    # No cacheDir. ansible-galaxy has no package cache to point at — installing *is* the
+    # download — so declaring one would mount a volume nothing writes to. The form refuses a
+    # cache claim against a runtime that declares none, rather than silently ignoring it.
+    injectEnv:
+      - name: ANSIBLE_COLLECTIONS_PATH
+        value: /collections
+    # What was actually installed, read from this container's own output at archiving time.
+    #
+    # The contradiction this closes: the image is pinned by digest — an invariant with a test — and
+    # then this init container installed, at every run, whatever the author had typed. Requiring
+    # `namespace.collection:==1.2.3` at authoring (model.galaxyPin) is half the fix. The other half is
+    # here, because a pinned collection still pulls in *its* requirements at whatever version they
+    # allowed, and that set appears in no definition anywhere. Without it, "which code ran on 12
+    # March" has no answer — which is the entire point of an execution archive, and the thing that has
+    # to be true before an image is signed.
+    #
+    # ansible-galaxy prints one of these per collection it writes, including transitive ones:
+    #   Installing 'community.general:8.0.0' to '/collections/ansible_collections/community/general'
+    resolvedPattern: "^Installing '(?P<name>[a-z0-9_]+\\.[a-z0-9_]+):(?P<version>[^']+)' to "
+
+  logs:
+    format: plain
+    # Ansible's default stdout callback prefixes lines with the task status, which is what a
+    # reader scans for.
+    levelPattern: '^(ok|changed|skipping|failed|fatal|unreachable|warning)\b'
+
+    # PLAY RECAP, read into a per-host table at archiving time.
+    #
+    # This is the largest perceived gap against AWX and it costs the razor nothing: the recap is in
+    # the log, the log is the past, and archiving is pure product. A run over two hundred hosts has
+    # two hundred outcomes, and before this krow stored one — Succeeded or Failed — while the answer
+    # people actually wanted was already printed at the bottom of forty thousand lines.
+    #
+    # startPattern is what makes this safe against false positives: a task can print anything, so
+    # nothing is read as a summary until the block has started. `^PLAY RECAP` is anchored and is
+    # Ansible's own header, unchanged since 1.x.
+    #
+    # The counters after `failed=` are all optional in the pattern, because they are optional in the
+    # output: rescued and ignored arrived in 2.8 and a callback plugin may omit them. An absent group
+    # reads as zero, and the UI hides a column no host has a value in.
+    #
+    # The recap informs; it does not decide. The occurrence's outcome stays the pod's exit code —
+    # a play can fail on one host out of two hundred, and it can also print a clean recap and then
+    # fail in a handler.
+    hostResults:
+      startPattern: '^PLAY RECAP'
+      linePattern: '^(?P<host>[^\s:]+)\s*:\s+ok=(?P<ok>\d+)\s+changed=(?P<changed>\d+)\s+unreachable=(?P<unreachable>\d+)\s+failed=(?P<failed>\d+)(?:\s+skipped=(?P<skipped>\d+))?(?:\s+rescued=(?P<rescued>\d+))?(?:\s+ignored=(?P<ignored>\d+))?'
+
+    # The pipeline view's per-task tiles, read from the same default output as the recap above — the
+    # stdout callback stays the human one, because the archived log is what a person reads when a play
+    # fails (model.TaskHint says why not JSON). A header starts a task; each host line inside it is
+    # mapped through `statuses`; the RECAP closes it. A PLAY header opens a group — a play, drawn as one tile,
+    # its `serial` batches merged into it. "fatal: [h]: UNREACHABLE!" is told
+    # from "fatal: [h]: FAILED!" by the qualifier group, which wins over the status word when it matched.
+    tasks:
+      startPattern: '^(?:TASK|RUNNING HANDLER) \[(?P<name>.*)\]'
+      hostPattern: '^(?P<status>ok|changed|skipping|failed|fatal): \[(?P<host>[^\]]+)\](?:: (?P<qualifier>UNREACHABLE)!)?'
+      endPattern: '^PLAY RECAP'
+      groupPattern: '^PLAY \[(?P<name>.*)\]'
+      statuses:
+        ok: ok
+        changed: changed
+        skipping: skipped
+        failed: failed
+        fatal: failed
+        UNREACHABLE: unreachable
+
+  security:
+    # 65534 — `nobody` — and not the 65532 every other runtime here uses. This is the one runtime
+    # that runs an ssh *client*, and OpenSSH calls getpwuid() on itself before it does anything
+    # else: a uid with no /etc/passwd entry makes it exit 255 with
+    #     No user exists for uid 65532
+    # which Ansible reports as UNREACHABLE on every host, so the play looks like a network or a
+    # key problem and is neither. This image is Alpine and its passwd ends at nobody:65534; 65532
+    # is the distroless/Chainguard convention and exists in no layer of it.
+    #
+    # So the constraint is not "pick a high uid", it is **pick a uid the image actually declares**,
+    # and it binds for any future runtime that shells out to ssh, rsync, or anything else that
+    # resolves its own user. Nothing can check this from here — the loader validates the descriptor
+    # and never opens the image — so it is a comment and a deployment away from being wrong again.
+    runAsUser: 65534
+    runAsGroup: 65534
+    fsGroup: 65534
+    writableDirs:
+      # HOME, the local temp dir and any file a module writes before uploading it.
+      - /tmp
+
+  detection:
+    - kind: file
+      pattern: ansible.cfg
+      reason: ansible.cfg found at the repository root
+      weight: 95
+    - kind: file
+      pattern: site.yml
+      reason: site.yml found — the conventional entry point for a playbook repository
+      weight: 85
+    - kind: file
+      pattern: playbook.yml
+      reason: playbook.yml found at the repository root
+      weight: 85
+    - kind: file
+      pattern: requirements.yml
+      reason: requirements.yml found — collections to install, which this runtime can do
+      weight: 60
+    - kind: file
+      pattern: inventory
+      reason: an inventory file or directory found at the repository root
+      weight: 55
+    - kind: extension
+      pattern: .yml
+      reason: the snippet filename ends in .yml, which may be a playbook
+      weight: 30

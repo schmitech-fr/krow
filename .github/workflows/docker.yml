@@ -1,0 +1,177 @@
+name: Docker
+
+# A release tag publishes, and nothing else runs this on its own: the account it bills to has no
+# Actions budget. `ghcr.io/schmitech-fr/krow:main`, which the deployment tracks, is rebuilt by
+# starting this workflow by hand on main (Run workflow) — the branch run tags the image with the
+# branch name, as a push to main used to.
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  workflow_dispatch:
+
+# One run per ref at a time; the superseded one is cancelled -- except on a tag.
+#
+# 26 pushes to main in the 30 days to 2026-09-06, each building and pushing
+# ghcr.io/schmitech-fr/krow:main. Two pushes a minute apart paid for two builds and
+# the second overwrote the first's tag anyway.
+#
+# NOT cancelled for tags, because this is the workflow that publishes. A cancelled tag run
+# is an image pushed with no GitHub release beside it, or a release created against an
+# image that was never finished -- and `release` needs `build`, so the half is always the
+# damaging one. Two tags are different refs and would never cancel each other; the guard is
+# for a tag racing a branch push into the same group.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+env:
+  REGISTRY: ghcr.io
+
+jobs:
+  # ON A TAG ONLY, because on a push to main this is `go vet ./...` for the second time.
+  #
+  # ci.yml's `go` job runs on the same push and does gofmt, the templ drift check, `go vet ./...`
+  # and `go test -race` before this workflow's build finishes. This job re-ran the middle one, with
+  # its own checkout and its own setup-go, for a minute a time and no new information — 26 pushes
+  # to main in the month measured on 2026-09-06.
+  #
+  # It is NOT removed, because a tag is the case where nothing else checks anything: ci.yml is
+  # `branches: [main]` and does not run on tags at all, so on a release this is the only thing
+  # standing between a bad tree and a published image.
+  vet:
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: go vet ./...
+
+  # On a tag, the chart and the notes have to describe the thing being released.
+  #
+  # The chart's image tag defaults to .Chart.AppVersion, so a tag that does not match it produces a
+  # chart pointing at an image nobody pushed — installable, and broken at the first pull. The
+  # CHANGELOG heading is checked for the same reason: a release whose notes say "Unreleased" is a
+  # release nobody can read. Both failures are cheap to fix and impossible to notice afterwards.
+  guard:
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: The chart and the CHANGELOG name this tag
+        run: |
+          tag='${{ github.ref_name }}'
+          app=$(grep -oP '^appVersion:\s*"?\K[^"\s]+' deploy/helm/krow/Chart.yaml)
+          if [ "$app" != "$tag" ] && [ "$app" != "${tag#v}" ]; then
+            echo "::error::Chart.yaml appVersion is '$app' and the tag is '$tag'." \
+                 "The chart's image tag defaults to appVersion, so installing it would pull an" \
+                 "image that does not exist. Set appVersion to '$tag' and re-tag."
+            exit 1
+          fi
+          heading=$(grep -m1 '^## ' CHANGELOG.md)
+          case "$heading" in
+            *"${tag#v}"*) : ;;
+            *) echo "::error::The top CHANGELOG section is '$heading', which does not name $tag." \
+                    "The release notes are taken from it — rename it to '## $tag — <date>' and re-tag." ;
+               exit 1 ;;
+          esac
+          echo "appVersion=$app, notes from: $heading"
+
+  build:
+    # The guard is skipped on a branch push, and a skipped job is not a failed one, so `always()`
+    # keeps main building while a tag still cannot get past a mismatched chart.
+    needs: [vet, guard]
+    # `!= 'failure'` on BOTH, not `== 'success'`, and that is load-bearing since vet became
+    # tag-only. A skipped job reports `skipped`, never `success`, so `needs.vet.result == 'success'`
+    # would have stopped main building altogether the moment vet stopped running there — a workflow
+    # that silently publishes nothing, which is the worst shape this repository knows.
+    if: always() && needs.vet.result != 'failure' && needs.guard.result != 'failure'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.REGISTRY }}/${{ github.repository }}
+          tags: |
+            type=ref,event=branch
+            # Both spellings of the version, because two things name it and they disagree: semver
+            # strips the `v` (1.0.0) while the chart's appVersion carries it (v1.0.0). Pushing both
+            # means neither form is a broken reference.
+            type=semver,pattern={{version}}
+            type=ref,event=tag
+            # Moving majors, so an operator can pin `:1` and get patches.
+            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{major}}
+            type=raw,value=latest,enable=${{ github.ref_type == 'tag' }}
+      - name: Build and push
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: Dockerfile
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=krow
+          cache-to: type=gha,mode=max,scope=krow
+
+  # The GitHub release, on a tag only.
+  #
+  # Notes come from the CHANGELOG's top section rather than from generated commit titles: the file is
+  # already written for somebody running this, which is who reads a release page. The guard above has
+  # checked that the section names this tag.
+  #
+  # The chart is attached as a package. It is not published to an OCI registry — that is roadmap item
+  # 5, with signing, and half of it would be worse than neither.
+  release:
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      # Explicit, like ci.yml: the runner's helm is not a version this repo chose.
+      - uses: azure/setup-helm@v4
+      - name: Package the chart
+        run: |
+          tag='${{ github.ref_name }}'
+          # The chart version is SemVer without the `v`; appVersion keeps it, because that is what
+          # the image tag and the version label carry.
+          helm package deploy/helm/krow --destination dist \
+            --version "${tag#v}" --app-version "$tag"
+      - name: Take the notes from the CHANGELOG
+        run: |
+          # The first `## ` section, without its heading: awk stops at the next one.
+          awk '/^## /{n++} n==1' CHANGELOG.md | tail -n +2 > notes.md
+          {
+            echo
+            echo '---'
+            echo
+            echo '**Image**'
+            echo '```'
+            echo 'ghcr.io/${{ github.repository }}:${{ github.ref_name }}'
+            echo '```'
+            echo
+            echo 'Digest-pinning is the operator'"'"'s call; `helm upgrade --install` uses the chart'
+            echo 'appVersion, which matches this tag.'
+          } >> notes.md
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create '${{ github.ref_name }}' dist/*.tgz \
+            --title '${{ github.ref_name }}' --notes-file notes.md

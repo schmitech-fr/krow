@@ -1,0 +1,187 @@
+{{- if .Values.networkPolicy.enabled }}
+# NetworkPolicy for the krow pod itself.
+#
+# Not to be confused with the policy on each emitted workload: that one is
+# produced per definition by the manifest emitter, from the definition's own
+# egress settings, and is not this chart's business.
+#
+# krow needs the apiserver and DNS, and — once either of two optional features
+# is configured — outbound HTTPS. That sentence used to read "it pulls no
+# images, calls no webhooks and talks to no registry", which was true when it
+# was written and became false twice over without this file noticing:
+#
+#   Single sign-on   fetches the provider's discovery document and exchanges
+#                    the authorization code at its token endpoint, both over
+#                    TLS to an issuer this chart knows about. So the rule below
+#                    renders exactly when auth.oidc.issuer is set.
+#   Notifications    POST to a target URL. Those come from the environment
+#                    rather than from values — a webhook URL is a credential —
+#                    so the chart cannot know the destination or even the port,
+#                    and networkPolicy.extraEgressRules is the answer. It is
+#                    named on the value, because the failure otherwise is a
+#                    notification that never arrives and nothing saying why.
+#
+# The shape of that failure is why this matters more than a missing rule
+# usually would: a denied egress is a timeout, the screen says the provider did
+# not answer, and nothing anywhere names a NetworkPolicy. On a CNI that does not
+# enforce policies it works, which is worse — it means the cluster where it
+# breaks is not the cluster where it was tested. See audit INFRA-9.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "krow.fullname" . }}
+  labels:
+    {{- include "krow.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "krow.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: krow
+  policyTypes: [Ingress, Egress]
+  ingress:
+    # Who may reach the UI is an access-control decision, not a networking
+    # detail: krow has no authentication, and a POST to /jobs/{name}/launch
+    # creates a Job running whatever the definition says. So this rule is the
+    # only thing standing between "any workload in the cluster" and code
+    # execution in the jobs namespace, and it is not left implicit.
+    #
+    # The previous default omitted `from` entirely whenever ingressFrom was
+    # empty, which in Kubernetes means *every* source — the opposite of what the
+    # comment on the value claimed. Empty now means the release namespace.
+    - ports:
+        - protocol: TCP
+          port: 8080
+      {{- if .Values.networkPolicy.ingressFrom }}
+      from:
+        {{- toYaml .Values.networkPolicy.ingressFrom | nindent 8 }}
+      {{- else if .Values.networkPolicy.allowIngressFromAnySource }}
+      # allowIngressFromAnySource: no `from` at all, so every pod in the cluster
+      # may reach the UI. Deliberate and stated rather than inherited from an
+      # empty list.
+      {{- else }}
+      # The narrowest default that leaves anything working: krow's own namespace.
+      # An ingress controller almost never runs here, which is why enabling
+      # .Values.ingress while leaving this at the default is refused outright
+      # (see the check in deployment.yaml) rather than silently returning 503.
+      from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Release.Namespace }}
+      {{- end }}
+      # Not covered by any of the above: kubelet probe traffic originates from
+      # the node rather than from a pod, and whether a NetworkPolicy applies to
+      # it is up to the CNI. If /readyz starts failing only after this rule is
+      # narrowed, that is the cause — add an ipBlock for the node network.
+  egress:
+    # Cluster DNS. Both protocols: some resolvers fall back to TCP for large
+    # responses and a UDP-only rule fails intermittently, which is the worst
+    # kind of failure.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # The apiserver.
+    {{- if .Values.networkPolicy.apiServerCIDR }}
+    - to:
+        - ipBlock:
+            cidr: {{ .Values.networkPolicy.apiServerCIDR }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.networkPolicy.apiServerPort }}
+    {{- else }}
+    # No apiServerCIDR given, so this allows the port to any address — which is
+    # weaker than it looks and is why the value exists. Set it to the real
+    # endpoint (`kubectl get endpoints kubernetes -n default`) to turn this into
+    # a /32.
+    - ports:
+        - protocol: TCP
+          port: {{ .Values.networkPolicy.apiServerPort }}
+    {{- end }}
+    # SSH, for Scan hosts on the credential form.
+    #
+    # `ne (toString …) "false"` and NOT `| default true`, which was here and which
+    # silently made the documented off-switch do nothing. Go's `default` substitutes
+    # whenever the piped value is *empty*, and boolean false is empty — so
+    # `false | default true` is true, and an operator who set
+    # allowHostKeyScanEgress: false kept unrestricted SSH egress while believing
+    # they had removed it. A value whose whole purpose is to be turned off cannot be
+    # read through a helper that cannot see the difference between off and absent.
+    #
+    # Comparing the string keeps the nil case working, which is what `default` was
+    # reached for: an install that predates this value renders nil under
+    # `helm upgrade --reuse-values`, `toString` gives "<nil>", and the rule stays —
+    # the pattern TestNewValuesSurviveReuseValues generalises. Only an explicit
+    # false removes it.
+    #
+    # Unnarrowed on purpose, and this is the one weakening in this file. The
+    # addresses to scan come out of a form, so there is no set of destinations the
+    # chart could know in advance; restricting them per host is a follow-up, and
+    # until it exists the honest thing is an open rule that says so rather than a
+    # value that looks narrow. What bounds it meanwhile is on the other side: the
+    # port is fixed at 22 by the scanner and is not settable from a request, the
+    # route needs the author role, and no scanner is wired at all unless
+    # allowSecretCreation is on. So this admits "SSH to anywhere krow can route"
+    # for a caller who could already register the credential.
+    #
+    # Set it false where that is not acceptable; the form then says to paste the
+    # output of ssh-keyscan, which is how it worked before scanning existed.
+    {{- if ne (toString .Values.networkPolicy.allowHostKeyScanEgress) "false" }}
+    - ports:
+        - protocol: TCP
+          port: 22
+    {{- end }}
+    # Outbound HTTPS for single sign-on, and ONLY when single sign-on is
+    # configured.
+    #
+    # Gated on the issuer rather than on a switch of its own, so the default
+    # render does not move and an install that does not use SSO gains no egress.
+    # `auth.oidc.issuer` is the one destination this chart is told about, and
+    # startup refuses an issuer that is not https — so the port is known even
+    # though the address is not.
+    #
+    # A hostname cannot become an ipBlock at render time, which is why this is a
+    # port-only rule by default: it admits TCP 443 to anywhere krow can route to.
+    # That is the same weakening the SSH rule above states plainly, for the same
+    # reason, and it is narrowable here in a way that one is not — a provider has
+    # one address and a form's hosts do not. Set oidcEgressCIDRs to the issuer's
+    # addresses and this becomes a rule about them:
+    #
+    #   oidcEgressCIDRs: ["203.0.113.10/32"]
+    #
+    # allowOIDCEgress: false removes it entirely, for an operator who would
+    # rather write the rule themselves in extraEgressRules. The comparison is
+    # `ne (toString …) "false"` and not `| default true` for the reason the SSH
+    # rule gives above: Go's `default` cannot tell false from absent, and this is
+    # a value whose whole purpose is to be turned off.
+    #
+    # Read through `default dict`, which is not decoration either: an upgrade with
+    # --reuse-values from a release that predates the auth block renders with no
+    # `auth` key at all, and `.Values.auth.oidc.issuer` on a nil `auth` is a
+    # render failure rather than an empty string. TestNoOrganisationMapMeansNoFlag
+    # already renders that shape and is what caught it.
+    {{- $oidc := default dict (default dict .Values.auth).oidc }}
+    {{- if and $oidc.issuer (ne (toString .Values.networkPolicy.allowOIDCEgress) "false") }}
+    {{- if .Values.networkPolicy.oidcEgressCIDRs }}
+    - to:
+        {{- range .Values.networkPolicy.oidcEgressCIDRs }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: 443
+    {{- else }}
+    - ports:
+        - protocol: TCP
+          port: 443
+    {{- end }}
+    {{- end }}
+    {{- with .Values.networkPolicy.extraEgressRules }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+{{- end }}

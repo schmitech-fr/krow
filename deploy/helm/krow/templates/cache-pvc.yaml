@@ -1,0 +1,75 @@
+{{/*
+One package-manager cache PVC per `cache.organisations` entry, in the jobs namespace. A job mounts
+one by naming it in its "Cache PVC" field, if the claim carries its organisation's label.
+
+The whole block is read through `default dict`, because this is a new top-level value:
+`helm upgrade --reuse-values` reuses the *stored* values and does not merge in a new
+chart's defaults, so `.Values.cache` is nil on the upgrade that first ships it — and
+`.Values.cache.enabled` on a nil map fails the entire template rather than rendering
+nothing. See TestNewValuesSurviveReuseValues.
+*/}}
+{{- $cache := .Values.cache | default dict }}
+{{/*
+Nothing renders unless it was asked for AND there is something to render. An empty
+`organisations` with `enabled: true` is not an error — it is an install that turned the
+feature on before deciding who gets a cache — so it produces no objects rather than a
+refusal.
+*/}}
+{{- if and $cache.enabled $cache.organisations }}
+{{- range $i, $org := $cache.organisations }}
+{{- $name := $org.name | default "" }}
+{{/*
+The name becomes half a resource name, so it is checked here rather than left to the
+apiserver: a claim refused at apply time is a failed release naming a field, where this
+names the entry and the value. Same grammar as a DNS-1123 label, which is what a PVC name
+must be once the prefix is added.
+*/}}
+{{- if not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $name) }}
+{{- fail (printf "cache.organisations[%d].name is %q, which cannot be part of a resource name. Use lower-case letters, digits and dashes, starting and ending with a letter or digit — the claim is named %s-cache-<name>." $i $name (include "krow.fullname" $)) }}
+{{- end }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  # The string an author pastes into a job's "Cache PVC" field. krow
+  # never derives it: a claim name it invented would be one it assumed existed, and a job
+  # mounting a PVC that is not there stays Pending.
+  name: {{ include "krow.fullname" $ }}-cache-{{ $name }}
+  # The jobs namespace, because that is where the pods that mount it run — a PVC is
+  # namespaced and a pod cannot reach one next door.
+  namespace: {{ include "krow.jobsNamespace" $ }}
+  labels:
+    {{- include "krow.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: cache
+    {{/*
+    The owner, when the entry names one: since SEC-43 a template mounts a claim only if
+    this label equals its organisation's id, so a claim without it is one no template can
+    use. Optional, because the id exists only once krow has created the organisation; an
+    entry without it renders an unlabelled claim, to label with kubectl once the id is
+    known. The spelling is model.LabelOrganisation's, which a chart cannot import:
+    TestACacheClaimCarriesItsOrganisationLabel pins the two together.
+    */}}
+    {{- with $org.organisation }}
+    krow.dev/organisation: {{ . | quote }}
+    {{- end }}
+  {{/*
+  No helm.sh/resource-policy: keep, unlike the archive PVC. A cache is regenerable by
+  definition: losing it costs one slow build, not a record of what ran.
+  */}}
+spec:
+  # ReadWriteMany, because several jobs of one organisation run at once on different
+  # nodes and ReadWriteOnce means one *node*. An operator may still ask for something
+  # else — it is their cluster and their storage — so the value passes through rather
+  # than being corrected.
+  accessModes: [{{ $org.accessMode | default $cache.accessMode | default "ReadWriteMany" | quote }}]
+  {{- with $org.storageClass | default $cache.storageClass }}
+  # Only when one is named. An empty storageClassName is not "the cluster default", it is
+  # the *no storage class* case, which binds only to a PV that also has none — so the
+  # field is omitted rather than rendered empty.
+  storageClassName: {{ . }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ $org.size | default $cache.size | default "10Gi" }}
+{{- end }}
+{{- end }}

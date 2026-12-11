@@ -1,0 +1,58 @@
+{{- /*
+  The repository sync Job's identity: AWX's project update, the Kubernetes way.
+
+  krow emits one Job per sync of a library repository (emit.RepoSyncJob). The Job clones the repository
+  with its credential and writes what host_vars and group_vars define into one ConfigMap,
+  krow-repo-vars-<repository>, which the inventory screens read. krow itself never clones and never
+  reads the credential; this account is the one doing the writing, and it is all it can do.
+
+  The only emitted pod with a token. The Role below is why that is acceptable: ConfigMaps in the jobs
+  namespace, create, get and patch — no Secret, no Job, no other kind. `create` cannot be narrowed to
+  a name (Kubernetes does not know the name before the object exists), so the worst a compromised sync
+  pod can do is write ConfigMaps here, which hold no secret and which krow's own emitted ones are
+  immutable against.
+
+  `| default dict` and the string comparison: --reuse-values renders a value added since the install as
+  nil, and `default true` would turn an explicit false back into true.
+*/}}
+{{- $rs := .Values.repoSync | default dict }}
+{{- if ne (toString $rs.enabled) "false" }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "krow.fullname" . }}-repo-sync
+  namespace: {{ include "krow.jobsNamespace" . }}
+  labels:
+    {{- include "krow.labels" . | nindent 4 }}
+    app.kubernetes.io/component: repo-sync
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "krow.fullname" . }}-repo-sync
+  namespace: {{ include "krow.jobsNamespace" . }}
+  labels:
+    {{- include "krow.labels" . | nindent 4 }}
+    app.kubernetes.io/component: repo-sync
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["create", "get", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "krow.fullname" . }}-repo-sync
+  namespace: {{ include "krow.jobsNamespace" . }}
+  labels:
+    {{- include "krow.labels" . | nindent 4 }}
+    app.kubernetes.io/component: repo-sync
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "krow.fullname" . }}-repo-sync
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "krow.fullname" . }}-repo-sync
+    namespace: {{ include "krow.jobsNamespace" . }}
+{{- end }}

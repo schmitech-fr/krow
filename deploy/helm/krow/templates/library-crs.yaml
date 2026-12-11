@@ -1,0 +1,41 @@
+{{- /*
+The repositories and fleets this release declares, as the Project and Inventory resources krow's
+reconcilers read. Generic on purpose: an entry is a name and a spec, passed through as written, so
+the CRD's schema is the one definition of what is legal and this file holds none of its own.
+
+Two refusals, both for a failure that is otherwise silent:
+  * crd.enabled off — krow would not read the objects, and they would sit in the cluster declaring
+    rows that never appear.
+  * the cluster does not serve the kind — Helm installs crds/ on first install only, and an apply of
+    a kind the apiserver does not know fails the whole sync with "no matches for kind" (audit INFRA-16:
+    projects.krow.dev was missing from a cluster that had run krow for weeks).
+*/ -}}
+{{- $ns := .Values.crd.namespace | default .Release.Namespace }}
+{{- $kinds := list (dict "kind" "Project" "entries" (.Values.projects | default list)) (dict "kind" "Inventory" "entries" (.Values.inventories | default list)) }}
+{{- range $kinds }}
+{{- $kind := .kind }}
+{{- if .entries }}
+{{- if not $.Values.crd.enabled }}
+{{- fail (printf "krow: %d %s entries are declared and crd.enabled is false. krow would not read them; set crd.enabled=true." (len .entries) $kind) }}
+{{- end }}
+{{- if not ($.Capabilities.APIVersions.Has (printf "krow.dev/v1alpha1/%s" $kind)) }}
+{{- fail (printf "krow: the cluster does not serve krow.dev/v1alpha1 %s. Helm installs crds/ on first install only: kubectl apply -f deploy/helm/krow/crds/ (offline: --api-versions krow.dev/v1alpha1/%s)." $kind $kind) }}
+{{- end }}
+{{- range .entries }}
+{{- $name := required (printf "krow: every %s entry needs a name" $kind) .name }}
+---
+apiVersion: krow.dev/v1alpha1
+kind: {{ $kind }}
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "krow.labels" $ | nindent 4 }}
+  annotations:
+    # Applied after the CRDs when one sync carries both.
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  {{- toYaml (omit . "name") | nindent 2 }}
+{{- end }}
+{{- end }}
+{{- end }}

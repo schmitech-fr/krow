@@ -1,0 +1,80 @@
+# Runtime catalog entry. Data, not code.
+#
+# The interesting one: bash declares NO package manager. That is not an omission —
+# it is the case the model has to represent, and the reason DependencySupport is a
+# separate block rather than an assumption every runtime satisfies. Listing
+# dependencies against this runtime is refused at the form with a message naming the
+# problem, rather than emitting an init container that cannot work.
+#
+# Digest resolved from docker.io/library/bash:5.2 on 2026-07-25.
+apiVersion: krow.dev/v1alpha1
+kind: Runtime
+metadata:
+  name: bash-5.2
+  displayName: Bash 5.2
+  language: shell
+  version: "5.2"
+  icon: "sh"
+  color: "#4eaa25"
+
+spec:
+  image:
+    repository: docker.io/library/bash
+    tag: "5.2"
+    digest: sha256:2cf7ddaf5f6369c16a0359e3bd48e54ada211a2e4e90d87532ad2958d642bdd5
+
+  workingDir: /workspace
+  codeMountPath: /krow/code
+  fileExtension: .sh
+
+  # Exec form, always. The script path is an argv element, never interpolated into
+  # a shell string — so a parameter value can never become a shell token, which is
+  # the injection this design is built to make impossible.
+  command: ["bash"]
+  argsTemplate: ["{{ .CodePath }}"]
+
+  env:
+    # Fail loudly: unset variable, non-zero exit anywhere in a pipeline. A batch
+    # job that silently continues past a failed step is worse than one that stops.
+    - name: BASH_ENV
+      value: ""
+    - name: SHELLOPTS
+      value: "errexit:nounset:pipefail"
+
+  example: |
+    set -euo pipefail
+    echo "starting"
+    echo "done"
+
+  parameters:
+    style: env
+    envPrefix: KROW_PARAM_
+
+  # No dependencies block. bash has no package manager, and inventing one here
+  # (apk? the image is Alpine-based, but installing packages at job start is a
+  # network dependency and a cold start on every run) would be the product
+  # pretending to solve a problem it should refuse.
+
+  logs:
+    format: plain
+
+  security:
+    runAsUser: 65532
+    runAsGroup: 65532
+    fsGroup: 65532
+    writableDirs:
+      - /tmp
+
+  detection:
+    - kind: shebang
+      pattern: '^#!.*\b(bash|sh)\b'
+      reason: the first line is a shell shebang
+      weight: 90
+    - kind: extension
+      pattern: .sh
+      reason: the snippet filename ends in .sh
+      weight: 60
+    - kind: extension
+      pattern: .bash
+      reason: the snippet filename ends in .bash
+      weight: 60

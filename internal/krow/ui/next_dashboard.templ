@@ -1,0 +1,217 @@
+package ui
+
+import "fmt"
+
+// NextDashboardPage is the overview in the modern skin: same DashboardView, same numbers.
+templ NextDashboardPage(nav Nav, v DashboardView) {
+	@NextLayout(nav) {
+		@pageHeader("Overview", "") {
+			@segmented(windowItems(v))
+			if nav.Can("operator") {
+				@btnPrimary("/jobs", "Launch", "rocket")
+			}
+		}
+		@nextRunning(nav, "running", nav.Running)
+		@nextRecording(v.Recording)
+		<div class="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-3 xl:grid-cols-6">
+			for _, t := range v.Tiles {
+				@nextTile(t)
+			}
+		</div>
+		<div class="mt-4 grid grid-cols-1 items-start gap-4 xl:grid-cols-3">
+			<div class="grid min-w-0 grid-cols-1 gap-4 xl:col-span-2">
+				@card("") {
+					@cardHead("Runs", "") {
+						<div class="flex items-center gap-3 text-[12px] text-ink-3">
+							<span class="inline-flex items-center gap-1.5"><span class="size-2 rounded-sm bg-ok"></span>Succeeded</span>
+							<span class="inline-flex items-center gap-1.5"><span class="size-2 rounded-sm bg-fail"></span>Failed</span>
+							<span class="inline-flex items-center gap-1.5"><span class="size-2 rounded-sm bg-warn"></span>Unknown</span>
+						</div>
+					}
+					if v.Chart.Empty {
+						@emptyState("jobs", "Nothing ran in this window", "")
+					} else {
+						<div class="px-5 pt-5 pb-3">
+							<div class="flex h-44 items-end gap-[3px]" role="img" aria-label={ fmt.Sprintf("Runs per bucket over the last %s, peak %d", v.Window.Label, v.Chart.Max) }>
+								for _, c := range v.Chart.Columns {
+									<div class="group relative flex h-full flex-1 flex-col-reverse overflow-hidden rounded-[3px] bg-sunken/70" title={ c.Title }>
+										if c.OKPct > 0 {
+											<span data-seg class="block w-full bg-ok/80 group-hover:bg-ok" style={ segHeight(c.OKPct) }></span>
+										}
+										if c.UnknownPct > 0 {
+											<span data-seg class="block w-full bg-warn/80 group-hover:bg-warn" style={ segHeight(c.UnknownPct) }></span>
+										}
+										if c.FailPct > 0 {
+											<span data-seg class="block w-full bg-fail/80 group-hover:bg-fail" style={ segHeight(c.FailPct) }></span>
+										}
+									</div>
+								}
+							</div>
+							<div class="mt-2 flex justify-between font-mono text-[11px] text-ink-3">
+								for _, t := range v.Chart.Ticks {
+									<span>{ t.Label }</span>
+								}
+							</div>
+						</div>
+					}
+				}
+				@card("") {
+					@cardHead("Recent failures", "") {
+						<a href="/executions?phase=Failed" class="inline-flex items-center gap-1 text-[12.5px] font-medium text-accent hover:underline">
+							All jobs
+							@icon("arrowright", "size-3.5")
+						</a>
+					}
+					if len(v.Failures) == 0 {
+						@emptyState("check", "Nothing failed", "")
+					} else {
+						<ul class="divide-y divide-line">
+							for _, f := range v.Failures {
+								<li>
+									<a href={ templ.SafeURL(f.Href) } class="flex items-center gap-3 px-5 py-2.5 hover:bg-surface-2">
+										<span class="grid size-7 shrink-0 place-items-center rounded-full bg-fail/10 text-fail">
+											@icon("x", "size-3.5")
+										</span>
+										<div class="min-w-0 flex-1">
+											<div class="truncate font-medium">{ f.Definition }</div>
+											<div class="text-[12px] text-ink-3" title={ f.StartedAbs }>
+												{ f.Started }
+												if f.Duration != "" {
+													· { f.Duration }
+												}
+												if f.Trigger != "" {
+													· { f.Trigger }
+												}
+											</div>
+										</div>
+										if f.ExitCode != "" {
+											<span class="hidden font-mono text-[12px] text-ink-3 sm:inline">exit { f.ExitCode }</span>
+										}
+										@icon("chevron", "size-4 text-ink-3")
+									</a>
+								</li>
+							}
+						</ul>
+					}
+				}
+			</div>
+			<div class="grid min-w-0 grid-cols-1 gap-4">
+				@card("") {
+					@cardHead("Needs attention", fmt.Sprintf("%d of %d", len(v.Attention), v.DefinitionCount))
+					if len(v.Attention) == 0 {
+						@emptyState("check", "All clear", "")
+					} else {
+						<ul class="divide-y divide-line">
+							for _, a := range v.Attention {
+								<li>
+									<a href={ templ.SafeURL(jobURL(a.Name)) } class="block px-5 py-3 hover:bg-surface-2">
+										<div class="flex items-center justify-between gap-3">
+											<span class="truncate font-medium">{ a.DisplayName }</span>
+											<span class="shrink-0 text-[12px] text-ink-3">{ a.LastWhen }</span>
+										</div>
+										if a.SuccessPct >= 0 {
+											<div class="mt-1.5 flex items-center gap-3">
+												<span class="h-1.5 flex-1 overflow-hidden rounded-full bg-sunken" title={ fmt.Sprintf("%.0f%% of %s runs succeeded", a.SuccessPct, a.Runs) }>
+													<span class={ "block h-full rounded-full", meterTone(a.SuccessPct) } style={ segWidth(a.SuccessPct) }></span>
+												</span>
+												<span class="shrink-0 font-mono text-[11.5px] text-ink-3">{ fmt.Sprintf("%.0f%%", a.SuccessPct) } of { a.Runs }</span>
+											</div>
+										}
+										<div class="mt-1.5" title={ a.Reason }>
+											@pill(firstNonEmpty(a.Short, a.Reason), tone(a.Class))
+										</div>
+									</a>
+								</li>
+							}
+						</ul>
+					}
+				}
+				@card("") {
+					@cardHead("Slowest", "p95 · "+v.Window.Label)
+					if len(v.Slowest) == 0 {
+						@emptyState("clock", "No durations", "")
+					} else {
+						<ul class="space-y-3.5 px-5 py-4">
+							for _, d := range v.Slowest {
+								<li>
+									<div class="flex items-baseline justify-between gap-3 text-[13px]">
+										<a class="truncate hover:text-accent" href={ templ.SafeURL(jobURL(d.Name)) }>{ d.DisplayName }</a>
+										<span class="font-mono text-[12px] text-ink-2">{ d.P95 }</span>
+									</div>
+									<span class="mt-1.5 block h-1.5 overflow-hidden rounded-full bg-sunken">
+										<span class="block h-full rounded-full bg-accent/70" style={ segWidth(d.WidthPct) }></span>
+									</span>
+									<span class="mt-1 block font-mono text-[11.5px] text-ink-3">median { d.Median }</span>
+								</li>
+							}
+						</ul>
+					}
+				}
+				@nextCapture(v)
+			</div>
+		</div>
+	}
+}
+
+// nextCapture is the archive reporting on its own gaps: losses first, then what is on disk.
+templ nextCapture(v DashboardView) {
+	@card("") {
+		@cardHead("Log capture", v.Window.Label)
+		if len(v.Capture) == 0 {
+			@emptyState("terminal", "No capture outcomes", "")
+		} else {
+			<ul class="divide-y divide-line">
+				for _, c := range v.Capture {
+					<li class="flex items-center gap-3 px-5 py-2.5" title={ c.Note }>
+						@pill(c.State, tone(c.Class))
+						<span class="flex-1"></span>
+						<span class="font-mono text-[13px] tabular-nums">{ c.Count }</span>
+					</li>
+				}
+			</ul>
+		}
+		<div class="flex flex-wrap items-baseline gap-x-2 border-t border-line px-5 py-3 text-[12.5px]" title={ v.Storage.Note }>
+			@icon("download", "size-3.5 self-center text-ink-3")
+			<span class="font-mono font-medium">{ v.Storage.Bytes }</span>
+			<span class="text-ink-3">{ v.Storage.Days } day shards · oldest { v.Storage.Oldest }</span>
+			if v.Storage.NoteClass == "warn" {
+				@pill("not pruned", "warn")
+			}
+		</div>
+	}
+}
+
+templ nextRecording(r Recording) {
+	<div class="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-line bg-surface px-4 py-2.5 text-[13px]" title={ r.Note }>
+		<span class="relative flex size-2.5">
+			if r.OK {
+				<span class="absolute inline-flex size-full animate-ping rounded-full bg-ok opacity-50"></span>
+				<span class="relative inline-flex size-2.5 rounded-full bg-ok"></span>
+			} else {
+				<span class="relative inline-flex size-2.5 rounded-full bg-fail"></span>
+			}
+		</span>
+		<span class="font-medium">Archiving: { r.State }</span>
+		<span class="text-ink-3">{ r.Archived } written · { r.Failures } failed since start</span>
+	</div>
+}
+
+templ nextTile(t Tile) {
+	if t.Href != "" {
+		<a href={ templ.SafeURL(t.Href) } class="group rounded-xl border border-line bg-surface p-4 transition hover:border-line-strong hover:shadow-sm" title={ t.Sub }>
+			@nextTileBody(t)
+		</a>
+	} else {
+		<div class="rounded-xl border border-line bg-surface p-4" title={ t.Sub }>
+			@nextTileBody(t)
+		</div>
+	}
+}
+
+templ nextTileBody(t Tile) {
+	<div class="flex items-center gap-1.5 text-[12px] font-medium text-ink-3">
+		<span class={ "size-1.5 rounded-full", dotClass(tone(t.Class)) }></span>
+		{ t.Label }
+	</div>
+	<div class={ "mt-2 text-[26px] font-semibold leading-none tracking-tight tabular-nums", valueTone(t.Class) }>{ t.Value }</div>
+}

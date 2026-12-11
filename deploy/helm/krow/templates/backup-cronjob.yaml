@@ -1,0 +1,123 @@
+{{- with .Values.dbBackup }}
+{{- if .enabled }}
+# Archive backup, as a CronJob — the same shape as retention, for the same reason:
+# work on a schedule is what krow compiles into a CronJob, and a timer inside the
+# server would be the one component the README says the product does not have.
+#
+# It is NOT the krow image, and that is the single deviation in this chart. The
+# runtime is distroless/static: no shell, no sqlite3, nothing to call but the
+# binary, which has no backup pass. So this pod runs a small image that carries
+# the sqlite3 CLI, pinned to a version rather than a moving tag.
+#
+# What it does, in order: snapshot meta.db with the SQLite backup API (consistent
+# against a live writer, which `cp` is not), then drop snapshots older than the
+# retention window. Failing the whole pass on any step is deliberate — a backup
+# job that reports success after writing nothing is worse than one that reports
+# failure, because only one of them gets looked at.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "krow.fullname" $ }}-backup
+  labels:
+    {{- include "krow.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: backup
+# Not krow's identity. The backup reads a volume and writes a volume; it never
+# talks to the apiserver, so it gets no credential to lose.
+automountServiceAccountToken: false
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: cron-sqlite-{{ include "krow.fullname" $ }}-backup
+  labels:
+    {{- include "krow.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: backup
+spec:
+  schedule: {{ .schedule | quote }}
+  # UTC, so a clock change cannot double-run it or skip it — the same reasoning
+  # as the retention pass, and the two are an hour apart on purpose.
+  timeZone: Etc/UTC
+  # Two snapshots writing the same directory would race on the retention sweep
+  # rather than on the database. A run that overran its window is replaced by
+  # nothing, not joined by the next one.
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 600
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 1800
+      backoffLimit: 1
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels:
+            {{- include "krow.selectorLabels" $ | nindent 12 }}
+            app.kubernetes.io/component: backup
+        spec:
+          restartPolicy: Never
+          serviceAccountName: {{ include "krow.fullname" $ }}-backup
+          automountServiceAccountToken: false
+          # Required onto the node running krow, with the operator's own affinity merged
+          # around the pin — see krow.archiveAffinity for why the pin is unconditional.
+          affinity:
+            {{- include "krow.archiveAffinity" $ | nindent 12 }}
+          {{- with $.Values.nodeSelector }}
+          nodeSelector:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with $.Values.tolerations }}
+          tolerations:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          # root, and this one is not the usual laziness. Two things need it: the
+          # NFS backup export is written as root (no_root_squash on that share),
+          # and the SQLite backup API needs to read the -wal and -shm files beside
+          # a database owned by 65532 while it is being written to. The capability
+          # set is still empty and privilege escalation is still refused; this is
+          # uid 0, not a privileged container.
+          securityContext:
+            runAsUser: 0
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: backup
+              image: {{ .image | quote }}
+              # The image's ENTRYPOINT is sqlite3 itself, so it is replaced: this
+              # pod runs a script, and one of its steps happens to be sqlite3.
+              command: ['/bin/sh', '-c']
+              args:
+                - >
+                  set -e &&
+                  mkdir -p /backup/krow_backup &&
+                  sqlite3 /data/meta.db ".backup '/backup/krow_backup/krow_{{ include "krow.fullname" $ }}_`date +%Y-%m-%d-%H-%M`.db'" &&
+                  find /backup/krow_backup -type f -name 'krow_{{ include "krow.fullname" $ }}_*.db'
+                  -mtime +{{ .retentionDays }} -exec rm -f "{}" ";" &&
+                  ls -larth /backup/krow_backup
+              securityContext:
+                allowPrivilegeEscalation: false
+                # Both volumes are mounts; nothing is written to the image's own
+                # filesystem.
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              resources:
+                {{- toYaml .resources | nindent 16 }}
+              volumeMounts:
+                # Read-write, and it has to be: the backup API takes a read lock
+                # and may checkpoint the WAL, neither of which works on a
+                # read-only mount.
+                - name: data
+                  mountPath: /data
+                - name: backup
+                  mountPath: /backup
+          volumes:
+            - name: data
+              persistentVolumeClaim:
+                claimName: {{ include "krow.fullname" $ }}-data
+            - name: backup
+              nfs:
+                server: {{ .nfs.server | quote }}
+                path: {{ .nfs.path | quote }}
+{{- end }}
+{{- end }}

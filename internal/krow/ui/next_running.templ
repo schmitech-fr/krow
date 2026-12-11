@@ -1,0 +1,99 @@
+package ui
+
+import "strconv"
+
+// The runs in progress, on the Overview, the Jobs list and a Template's page.
+//
+// Each block polls itself every 5 s while it lists something: it fetches the page it is on and keeps
+// only its own id (hx-select). Once nothing runs the answer is the empty block, which does not poll:
+// it waits for krow-running, which the sidebar's badge raises when the count it shows changes. So a
+// run started elsewhere appears within the badge's period, and an idle page renders itself once.
+templ nextRunning(nav Nav, id string, runs []RunningRow) {
+	if len(runs) == 0 {
+		<div id={ id } hx-get={ nav.Path } hx-select={ "#" + id } hx-target="this" hx-swap="outerHTML" hx-trigger="krow-running from:body"></div>
+	} else {
+		<div id={ id } class="mb-4" hx-get={ nav.Path } hx-select={ "#" + id } hx-target="this" hx-swap="outerHTML" hx-trigger="every 5s, krow-running from:body">
+			@card("") {
+				@cardHead("Running", strconv.Itoa(len(runs)))
+				<ul class="divide-y divide-line">
+					for _, run := range runs {
+						<li>
+							<a href={ templ.SafeURL(run.Href) } class="flex items-center gap-3 px-5 py-2.5 hover:bg-surface-2">
+								@runningDot()
+								<span class="min-w-0 flex-1">
+									<span class="flex min-w-0 items-center gap-2">
+										<span class="truncate font-semibold" title={ run.Definition }>{ run.Definition }</span>
+										if run.Runner {
+											<span class="shrink-0 rounded bg-sunken px-1.5 py-px text-[11px] font-medium text-ink-2">runner</span>
+										}
+									</span>
+									<span class="block truncate font-mono text-[12px] text-ink-3" title={ run.JobName }>{ run.JobName }</span>
+								</span>
+								if run.LaunchedBy != "" {
+									<span class="truncate text-[12.5px] text-ink-2 max-sm:hidden">{ run.LaunchedBy }</span>
+								}
+								<span class="shrink-0 font-mono text-[12.5px] tabular-nums text-ink-2" title={ run.StartedAbs }>{ run.For }</span>
+								@icon("chevron", "size-4 shrink-0 text-ink-3")
+							</a>
+						</li>
+					}
+				</ul>
+			}
+		</div>
+	}
+}
+
+// nextRunningPill marks a template row whose job is running, and follows it the same way: it polls
+// while it shows, and the swap that finds the run over leaves an empty span with no trigger.
+templ nextRunningPill(nav Nav, definition string) {
+	if runs := nav.RunningFor(definition); len(runs) == 0 {
+		<span id={ "running-" + definition }></span>
+	} else {
+		<a
+			id={ "running-" + definition }
+			href={ templ.SafeURL(runs[0].Href) }
+			title={ runs[0].JobName + " · " + runs[0].For }
+			class="inline-flex items-center gap-1.5 rounded-full bg-accent/10 px-2 py-0.5 text-[12px] font-medium text-accent"
+			hx-get={ nav.Path }
+			hx-select={ "#running-" + definition }
+			hx-target="this"
+			hx-swap="outerHTML"
+			hx-trigger="every 5s"
+		>
+			@runningDot()
+			Running
+		</a>
+	}
+}
+
+templ runningDot() {
+	<span class="relative flex size-2.5 shrink-0">
+		<span class="absolute inline-flex size-full animate-ping rounded-full bg-accent opacity-60"></span>
+		<span class="relative inline-flex size-2.5 rounded-full bg-accent"></span>
+	</span>
+}
+
+// nextRunningBadge is the sidebar's count of runs in progress, beside Jobs. It polls every 10 s and
+// sends the count it shows, so the handler can tell the page when it changed.
+templ nextRunningBadge(n int) {
+	<span
+		id="nav-running"
+		class="ml-auto"
+		hx-get={ "/executions/-/running?n=" + strconv.Itoa(n) }
+		hx-trigger="every 10s"
+		hx-swap="outerHTML"
+	>
+		if n > 0 {
+			<span class="inline-flex items-center gap-1.5 rounded-full bg-accent/10 px-2 py-px text-[12px] font-semibold tabular-nums text-accent" title={ strconv.Itoa(n) + " running" }>
+				@runningDot()
+				{ strconv.Itoa(n) }
+			</span>
+		}
+	</span>
+}
+
+// nextRunningBadgeSlot is where the badge lands: empty on the server render, so a page costs no
+// cluster read, and filled by the first poll right after load.
+templ nextRunningBadgeSlot() {
+	<span id="nav-running" class="ml-auto" hx-get="/executions/-/running?n=-1" hx-trigger="load" hx-swap="outerHTML"></span>
+}

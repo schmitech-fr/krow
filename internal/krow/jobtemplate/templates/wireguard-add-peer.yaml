@@ -1,0 +1,36 @@
+# Both parameters are required and neither has a defensible default: a peer name is a person, and an
+# address that collides is refused by the playbook itself.
+apiVersion: krow.dev/v1alpha1
+kind: JobTemplate
+metadata:
+  name: wireguard-add-peer
+spec:
+  displayName: WireGuard, add a peer
+  description: >-
+    Generates the key pair, allocates the address, adds the peer to the interface, persists the config
+    and writes the client .conf under /etc/wireguard/client/peer-NAME/. Refuses an address already taken
+    by a different peer.
+  runtime: ansible-2.21
+  entrypoint: playbooks/wireguard.yml
+  credentials: [machine-identity]
+  # One --extra-vars element each, and the names are the playbook's own variables.
+  parameters:
+    - name: newwireguard
+      type: string
+      required: true
+      description: Peer name, used as the directory name under /etc/wireguard/client.
+    - name: newip
+      type: string
+      required: true
+      description: Address for the peer inside the WireGuard network, without the /32.
+  execution:
+    backoffLimit: 0
+    activeDeadlineSeconds: 600
+    ttlSecondsAfterFinished: 86400
+  resources:
+    cpuRequest: 50m
+    cpuLimit: 500m
+    memoryRequest: 128Mi
+    memoryLimit: 512Mi
+  network:
+    egressMode: https

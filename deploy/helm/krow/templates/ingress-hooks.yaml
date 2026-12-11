@@ -1,0 +1,39 @@
+{{- $h := .Values.ingress.hooks | default dict }}
+{{- if $h.enabled }}
+{{- if not ((.Values.forge | default dict).github | default dict).webhookExistingSecret }}
+{{- fail "ingress.hooks.enabled=true with no forge.github.webhookExistingSecret. Without the secret krow refuses every delivery with a 401, so this would publish a path that can only fail. Create the Secret and name it in forge.github.webhookExistingSecret." }}
+{{- end }}
+{{- if not $h.host }}
+{{- fail "ingress.hooks.enabled=true with no ingress.hooks.host. Name the public host the forge posts to; it is usually not the UI's host." }}
+{{- end }}
+# /hooks/ and nothing else (audit INFRA-8). The screens stay wherever ingress.enabled puts them —
+# including nowhere — while a forge can still reach the one route it needs. Every delivery is
+# authenticated by the webhook secret, which the render above insists on.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "krow.fullname" . }}-hooks
+  labels:
+    {{- include "krow.labels" . | nindent 4 }}
+  {{- with $h.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  ingressClassName: {{ $h.className | default .Values.ingress.className }}
+  rules:
+    - host: {{ $h.host }}
+      http:
+        paths:
+          - path: /hooks/
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "krow.fullname" . }}
+                port:
+                  number: 8080
+  {{- with $h.tls }}
+  tls:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+{{- end }}

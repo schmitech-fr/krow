@@ -1,0 +1,1130 @@
+# Default values for the krow chart.
+#
+# krow is one Go binary and one SQLite file. There is no database server, no
+# Redis, no scheduler and no queue to deploy, because Kubernetes already
+# provides the last two — which is the whole premise of the product.
+#
+# The chart installs into TWO namespaces on purpose:
+#   <release namespace>            the product: Deployment, Service, PVC, SA
+#   <jobs.namespace>               nothing but the workloads krow emits
+# krow's Role is scoped to the second one, so the credentials the product holds
+# cannot touch its own Deployment, its own storage, or anything else.
+
+image:
+  # .github/workflows/docker.yml publishes to ghcr.io/<owner>/<repo>/krow.
+  repository: ghcr.io/schmitech-fr/krow
+  tag: ""                 # default: the chart's appVersion
+  pullPolicy: IfNotPresent
+
+# Pull secrets for the krow image, e.g.
+#   imagePullSecrets:
+#     - name: ghcr-login-secret
+imagePullSecrets: []
+
+# ------------------------------------------------------------------------
+# Deployment mode.
+#
+#   singleton   one replica, SQLite, one ReadWriteOnce volume. The default, and
+#               the whole product: one Go binary and one file.
+#   cluster     several replicas, Postgres for the metadata, Valkey for the
+#               login throttle, and the volume kept for the log shards alone.
+#               NOT IMPLEMENTED — the chart refuses to render it. See below.
+#
+# The name exists even though only one value works, and that is deliberate: it
+# puts the trade in the file an operator reads, rather than leaving "why is this
+# pinned to one replica" to be discovered from a comment in a template.
+#
+# WHAT SINGLETON COSTS, stated rather than hidden. One replica means a few
+# seconds of downtime on every rolling update, one node pinned by the RWO
+# volume, and the podAffinity the retention CronJob carries because of it.
+# During that window on-demand launches fail; scheduled runs are completely
+# unaffected, because kube-controller-manager triggers those and not krow. That
+# is the availability regime the README states, and it is the price of having no
+# database server to operate.
+#
+# WHY CLUSTER IS NOT AVAILABLE YET. The trigger for it has now fired — it was
+# always `replicas: 2` and never job volume — but the work behind it has not
+# landed, and a mode that rendered a Deployment krow cannot run would be worse
+# than no mode at all. What it needs, in order:
+#
+#   1. Postgres as an alternative to SQLite. The bill is two dialects of
+#      migration, for schema/ *and* for internal/archive, which is shared with
+#      KubeCron. sqlitex.RebuildMarker is the shape of that cost: widening a
+#      CHECK means rebuilding the table under SQLite and a plain ALTER under
+#      Postgres.
+#   2. Valkey for auth.Throttle, and for that alone. It is a high-write, TTL'd
+#      counter that must *not* be persisted, because a write per failed login is
+#      an amplifier an attacker can drive. Nothing else in the product wants it,
+#      and adding one is a standing invitation to build the queue this product
+#      exists not to have.
+#   3. SSE resume, which is NOT a Valkey job: pub/sub is at-most-once and would
+#      break "a live-view line is delivered exactly once across reconnects"
+#      rather than preserve it. A Redis Stream or Postgres LISTEN/NOTIFY are the
+#      candidates.
+#   4. A Lease for the archiving watcher — for apiserver cost, not correctness:
+#      archiving is already idempotent on pod UID, but N informers is N times
+#      the LIST traffic.
+#
+# The volume does NOT go away in cluster mode. It is not there for meta.db, it
+# is there for the zstd day shards, and Postgres does not hold those. Removing
+# it means also moving log blobs to object storage, which reopens
+# internal/archive/retain — the ordering "unlink the file, then expire the rows"
+# is only repairable-by-the-next-pass because both live on one filesystem. Two
+# projects, not one.
+#
+# Postgres and not MySQL, if it happens: partial indexes, honest CHECK
+# constraints, PITR. And SQLite stays the singleton answer regardless — it is
+# one process, no port, no password, and it already has the migration ledger.
+# ------------------------------------------------------------------------
+deployment:
+  mode: singleton
+
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 128Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
+# ------------------------------------------------------------------------
+# Storage: the archive. meta.db plus one zstd log shard file per day.
+#
+# ReadWriteOnce, and that is not a limitation to work around: SQLite over NFS
+# is a corruption path (advisory locking is unreliable), and WAL mode requires
+# shared memory the client cannot get over a network filesystem. Use a block
+# StorageClass. If the only class available is NFS-backed, set
+# storage.acknowledgeNetworkFilesystem=true and accept the risk knowingly.
+# ------------------------------------------------------------------------
+storage:
+  className: ""            # empty = the cluster's default StorageClass
+  size: 10Gi
+  acknowledgeNetworkFilesystem: false
+
+# ------------------------------------------------------------------------
+# The package cache.
+#
+# The claims land in the jobs namespace, because that is where the pods that mount
+# them run. Nothing here is on the path of a running job: a cache that is missing
+# costs a download, not a failure — which is why it is a claim krow mounts and never
+# a claim krow provisions.
+# ------------------------------------------------------------------------
+cache:
+  # PersistentVolumeClaims a job can mount as its package manager's cache (pip, npm, go modules,
+  # gem), by naming one in its "Cache PVC" field. The key below is still `organisations` because
+  # organisations used to mount them automatically; that per-organisation setting was removed
+  # (2026-11), and an entry is now simply one shared cache claim.
+  enabled: false
+  # ReadWriteMany is required and not a preference: several jobs of one organisation run at
+  # once and land on different nodes, and ReadWriteOnce means one *node* — the second pod
+  # sits Pending until its deadline fires, which presents as a job that timed out rather
+  # than as a scheduling error.
+  accessMode: ReadWriteMany
+  storageClass: ""
+  size: 10Gi
+  # One entry per claim. `name` is used to build the claim name; `size` and `storageClass`
+  # override the defaults above for that one claim. `organisation` is the id of the
+  # organisation the claim belongs to — the refusal on the template form prints it, and so
+  # does `kubectl get cronjobs -n <jobs namespace> -L krow.dev/organisation` — stamped as the
+  # `krow.dev/organisation` label: a template mounts the claim only if that label equals its
+  # own organisation's id (SEC-43). Without it the claim is mountable by no template until
+  # labelled: `kubectl label pvc <claim> -n <jobs namespace> krow.dev/organisation=<id>`.
+  #
+  # The claim is named `<fullname>-cache-<name>` — with the release `krow`, the entries
+  # below produce `krow-cache-platform` and `krow-cache-data`. **That string is what an
+  # author types into a job's "Cache PVC" field**, so it is written out
+  # here rather than left to be worked out from a template. krow deliberately does not
+  # derive it from the organisation name: a claim it invented would be one it assumed
+  # existed, and a definition mounting a PVC that is not there is a pod that stays Pending.
+  organisations: []
+  #  - name: platform
+  #    organisation: 01J0ABCDEF0123456789ABCDEF
+  #  - name: data
+  #    size: 50Gi
+
+# ------------------------------------------------------------------------
+# The repository sync: what a library repository's host_vars and group_vars define, shown on the
+# inventory screens. krow emits a Job — krow's own image, as the krow-repo-sync ServiceAccount — that
+# clones the repository and writes them into a ConfigMap; krow only reads that ConfigMap. A sync starts
+# when a repository is saved or its Project resource changes revision, and from the repository's Sync
+# button. Off: no Job, no account, and every repository shows as not synced.
+# ------------------------------------------------------------------------
+repoSync:
+  enabled: true
+
+# ------------------------------------------------------------------------
+# Where krow writes the workloads it compiles.
+#
+# The chart creates this namespace with the restricted Pod Security Standard
+# enforced, because the code it runs there is supplied by whoever can reach the
+# UI. Set jobs.createNamespace=false if it already exists (e.g. managed by a
+# platform team or by ArgoCD).
+# ------------------------------------------------------------------------
+jobs:
+  namespace: ""                # default: <fullname>-jobs
+  createNamespace: true
+  serviceAccountName: ""       # default: <fullname>-job-default
+  createServiceAccount: true
+  # The ServiceAccounts a job may run under, besides krow-job-default which is always allowed. A save
+  # naming any other account is refused. krow's own account and the repository sync's are refused even
+  # when listed. Each name is created in the jobs namespace on first apply if it does not exist.
+  serviceAccounts: []
+  # The init container that clones a git repository, pinned by digest like every
+  # other image krow emits. Override it for an air-gapped mirror.
+  gitImage: docker.io/alpine/git@sha256:2306e2b05ee0ef99f5d25b0779f645b24ae9f91ba187107503592fcdfe78da3a
+
+  # Emit a NetworkPolicy beside every job. **Off by default.**
+  #
+  # Not the same setting as the top-level `networkPolicy:` further down: that one protects krow's
+  # own pod, this one is about the objects krow *emits* for your jobs.
+  #
+  # Off, because a NetworkPolicy does nothing at all unless the cluster's CNI implements one —
+  # plain Flannel ignores them entirely — so emitting them everywhere produced an object that
+  # looked like an egress control and, on a great many clusters, was decoration. A security
+  # control that is sometimes theatre is the one people stop checking. Many platform teams also
+  # own network policy centrally and would rather a workload did not ship its own.
+  #
+  # Turn it on if your CNI enforces policies (Cilium, Calico, Antrea, most managed clusters) and
+  # you want each job confined to what its definition declares. Nothing about the policy changed
+  # while this was being made optional: DNS is still the floor, declared packages still open 443,
+  # a declared inventory still opens 22 to exactly its hosts.
+  #
+  # While it is off, a definition's egress mode is *recorded and not enforced*, and every screen
+  # that shows it says so — the authoring form before the field is filled in, and the definition
+  # page afterwards.
+  #
+  # It is the only switch (a per-organisation requirement existed and was removed in 2026-11). A
+  # definition picks it up the next time it is applied — what is already in the cluster keeps the
+  # manifest it was applied with, exactly as when a runtime descriptor is edited.
+  networkPolicies: false
+
+# ------------------------------------------------------------------------
+# ARC — GitHub's Actions Runner Controller — the namespace krow watches it in, and (optionally)
+# ARC itself, vendored under charts/ as two unpacked subcharts pinned at 0.12.1.
+#
+# krow runs no self-hosted runners of its own. It **observes**: ARC scales runner pods in a
+# namespace, and krow lists and watches the pods there and reads their logs, so a workflow run ends
+# up in the same archive as every other run — the history and the retained output ARC itself does
+# not keep. Nothing in krow launches a runner, mints a registration token or scales anything.
+#
+# THIS BLOCK IS THE CONTAINMENT AND IT IS THE PART THAT ALWAYS APPLIES. The namespace, its
+# PodSecurity level, its NetworkPolicy, its ResourceQuota and krow's read-only Role are what stands
+# between a pull request and the rest of your cluster, and they render whether ARC arrives from the
+# controller subchart below or from a separate `helm install` somebody else ran. **`arc.enabled=true`
+# with the subchart off is a supported, first-class arrangement** — it is what an install with an
+# existing platform-team ARC uses, and it is what this block meant before the subcharts existed.
+#
+# WHY THE NAMESPACE IS SEPARATE, and why it is not krow's jobs namespace. A runner pod executes
+# whatever a workflow file says, which means whoever can open a pull request chooses the code. That
+# is a different threat from an ordinary krow job, whose author had to get through the UI. The jobs
+# namespace is where machine SSH keys and vault passwords are mounted, so the two share nothing:
+# not a namespace, not a ServiceAccount, not a NetworkPolicy, not a quota. ARC ships none of the
+# three controls below; they are the containment krow keeps carrying because the threat did not go
+# away when the implementation did.
+#
+# ------------------------------------------------------------------------
+# INSTALLING ARC'S CONTROLLER FROM HERE: `arcController.install`, further down this file. Off by
+# default, so an install that has not asked for it renders exactly what it rendered before. The
+# runner scale sets are installed with GitHub's own chart into `arc.namespace` (docs/RUNNERS.md).
+#
+# TWO CAVEATS, WRITTEN HERE BECAUSE THEY ARE THE PRICE OF THE ARRANGEMENT:
+#
+#   1. **Helm NEVER upgrades a subchart's CRDs.** ARC ships four of them
+#      (autoscalingrunnersets, autoscalinglisteners, ephemeralrunners, ephemeralrunnersets) in
+#      charts/gha-runner-scale-set-controller/crds/. Helm installs a crds/ directory once, on first
+#      install, and then leaves it alone for ever — that is Helm's rule and not krow's. So a `helm
+#      upgrade` that moves ARC from one version to another installs the new controller against the
+#      OLD CRD schema, and a field the new controller sets is pruned by the apiserver in silence.
+#      Applying them is a deliberate step, by hand, BEFORE the upgrade:
+#
+#        kubectl apply --server-side -f deploy/helm/krow/charts/gha-runner-scale-set-controller/crds/
+#
+#      (`--server-side` because these CRDs are large enough to blow the 256 KB
+#      last-applied-configuration annotation that client-side apply writes.)
+#
+#   2. **The controller is cluster-scoped and is a singleton.** It reconciles cluster-scoped CRDs
+#      through a ClusterRole, so two controllers in one cluster reconcile the same objects and
+#      fight — one deletes the ephemeral runner the other just created, and the symptom is
+#      workflows that queue for ever with pods appearing and vanishing. **If ARC is already
+#      installed anywhere in this cluster, leave `arcController.install` false.
+#
+# A third thing worth knowing, less a caveat than a fact about vendoring: every image krow *emits*
+# is digest-pinned and that is enforced in code (emit.check and the catalog loader refuse a tag).
+# ARC's chart references its images by tag, and so do the values below. That rule is about the
+# manifests krow compiles, not about this chart's own dependencies — but it does mean `charts/`
+# holds mutable references that the emitter's rule would refuse.
+#
+# WHAT RENOVATE ACTUALLY FOLLOWS HERE, because "Renovate follows them" is what this line used to say
+# and it was true of one of the two. The RUNNER IMAGE is followed, by a custom manager named after
+# this file in renovate.json — the helm-values manager cannot see it, since the key is a plain string
+# inside a container array rather than the repository/tag shape that manager walks. The two VENDORED
+# CHART VERSIONS are not followed and deliberately cannot be: Renovate can rewrite the number in a
+# dependency entry and cannot re-vendor charts/, so such a bump would leave the declared version and
+# the vendored files disagreeing, with nothing failing.
+# TestTheVendoredChartsAreTheVersionChartYamlDeclares holds those two to each other, so if anybody
+# adds that rule the pipeline says so. Moving ARC is a deliberate act: pull the new charts, drop the
+# tests/ directories, bump both numbers, and apply the CRDs by hand before upgrading.
+# ------------------------------------------------------------------------
+arc:
+  # The containment: the namespace, its PodSecurity level, its NetworkPolicy, its ResourceQuota and
+  # krow's read-only Role in it. Independent of the controller subchart — on with it off is the
+  # "ARC is installed elsewhere; watch this namespace" arrangement, which is fully supported.
+  #
+  # Install every runner scale set INTO this namespace (`--namespace` on GitHub's chart): one
+  # installed elsewhere lands somewhere with no PodSecurity level, no policy and no quota.
+  enabled: false
+  # Empty derives <fullname>-arc, matching jobs.namespace above rather than differing from it.
+  # A literal default here would point every release in a cluster at one namespace: the second
+  # install fails loudly on Helm's ownership metadata for the Namespace itself, but the Role,
+  # RoleBinding, quota and NetworkPolicy would be written into the first release's containment
+  # before it got there. Derive it, and two releases are two namespaces without anyone deciding.
+  namespace: ""                # default: <fullname>-arc
+
+  # WHO OWNS THE NAMESPACE. This chart, by default, and the reasoning is worth reading before
+  # flipping it: ARC's `gha-runner-scale-set` chart installs *into* a namespace and never
+  # creates one, and `helm install --create-namespace` makes a bare namespace — no PodSecurity
+  # labels, no NetworkPolicy, no quota. So if nobody creates it deliberately, the containment
+  # this whole section is about simply does not exist, while everything still works.
+  #
+  # Set it false when the namespace already exists — a platform team's, ArgoCD's, or one an
+  # earlier `--create-namespace` made. Helm refuses to adopt an object another release owns
+  # ("invalid ownership metadata"), so a pre-existing namespace means this must be false or the
+  # install fails outright, naming the namespace. Install krow (or create the namespace by hand)
+  # BEFORE the scale set, and the question never arises.
+  #
+  # Only the Namespace object is gated. The NetworkPolicy, the ResourceQuota and krow's read-only
+  # Role below still render and still land in `arc.namespace`, because those apply perfectly well
+  # to a namespace somebody else made. What you lose with false is exactly what lives on the
+  # namespace itself — the PodSecurity labels — and applying those is then yours:
+  #
+  #   kubectl label ns krow-arc   #     pod-security.kubernetes.io/{enforce,audit,warn}=baseline   #     pod-security.kubernetes.io/enforce-version=latest
+  createNamespace: true
+
+  # PodSecurity level for that namespace. `baseline` and not `restricted`: an ARC runner writes
+  # to its own filesystem and, in the container modes that build images, needs privileges
+  # `restricted` forbids outright. And not `privileged` — that is the line this namespace draws.
+  # Enforce, audit and warn are set together, so the admission decision and what an operator
+  # reads in the logs cannot disagree.
+  podSecurity: baseline
+
+  # What a runner pod may reach.
+  #
+  # It needs GitHub and a package registry, and it must not need anything inside the cluster: a
+  # pull request that can open a connection to 10.0.0.0/8 is a pull request that has reached
+  # your network. Ingress is denied entirely — a runner is a client of GitHub, never a server.
+  #
+  # Inert unless the CNI implements policies (plain Flannel ignores them entirely). On a cluster
+  # that does not enforce them the namespace boundary is what is left, and this is decoration.
+  networkPolicy:
+    enabled: true
+    allowDNS: true
+    # CIDRs runner pods may reach. Default is "the internet minus RFC1918 and link-local",
+    # expressed as an ipBlock with `except`, because a runner reaching 10.0.0.0/8 — or 169.254
+    # for a cloud metadata endpoint — is the whole risk.
+    #
+    # Each `except` entry has to sit inside the cidr it hangs off or the apiserver refuses the
+    # object, so narrowing one means narrowing the other.
+    #
+    # If you run ARC in `containerMode: kubernetes`, its runners talk to the apiserver, which
+    # is inside one of those excepted ranges — you have to punch a hole for it. Think twice
+    # first: that mode also gives the runner a ServiceAccount that may create pods, which is
+    # exactly the privilege this namespace exists to keep away from a pull request.
+    allowEgressCIDRs: ["0.0.0.0/0"]
+    exceptCIDRs: ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16"]
+
+  # The ceiling on what workflows may consume.
+  #
+  # A runaway workflow — a fork's pull request, a loop in a matrix — must not be able to take
+  # the cluster. ARC's own maxRunners bounds the runner count per scale set; this bounds the
+  # namespace, across every scale set in it, whatever their values say.
+  #
+  # Read the note above about what a quota on `limits.*` demands of ARC's runner spec.
+  resourceQuota:
+    enabled: true
+    maxPods: "20"
+    limitsCPU: "8"
+    limitsMemory: 16Gi
+
+  # Which repository each runner scale set serves, so an archived run can link to its Actions page.
+  #
+  # The scale sets are installed outside this chart, so krow knows nothing about them but what is
+  # written here: without an entry, a scale set's runs are archived with its name and no link.
+  #
+  # Keys are the scale set name a workflow puts in `runs-on:`; values are the repository or
+  # organisation URL. Neither may contain a comma or an `=` — those are the flag's two separators and
+  # the render refuses them by name rather than producing pairs krow would mis-split.
+  #
+  #   repositories:
+  #     krow-runners: https://github.com/acme/krow
+  #     notes-runners: https://github.com/acme/notes
+  repositories: {}
+
+# ------------------------------------------------------------------------
+# ARC's controller — `gha-runner-scale-set-controller` 0.12.1, vendored under charts/.
+#
+# The key is `arcController` because that is the `alias:` Chart.yaml gives the dependency, and a
+# Helm subchart reads its values from a top-level key named after the chart or its alias. That is a
+# Helm rule and not a choice: the switch could not live under `arc:` with the values, so it lives
+# with the values. `arc:` above is krow's containment; this is ARC's own chart, and every key below
+# except `install` is ARC's — its documentation applies verbatim.
+#
+# **A CLUSTER SINGLETON. Leave this off if ARC is already installed anywhere in the cluster.** Two
+# controllers reconcile the same cluster-scoped CRDs and fight; see caveat 2 above.
+#
+# WHICH NAMESPACE IT LANDS IN: krow's release namespace, deliberately, and it is the one piece of
+# ARC that does *not* go into `arc.namespace`. A subchart renders into the release namespace unless
+# it is told otherwise, and here that is the right answer rather than the default one: the
+# controller and its listener pods run ARC's own images doing ARC's own reconciliation, which is
+# trusted infrastructure, not the untrusted workflow code `arc.namespace` exists to confine. The
+# runner pods are the untrusted half and they go to `arc.namespace`, where the scale sets are
+# installed (docs/RUNNERS.md).
+#
+# So with the controller installed here, ARC lives in TWO namespaces: the controller and its
+# listeners beside krow, the runners in `arc.namespace`. Set `namespaceOverride` here if you would
+# rather it sat somewhere else — nothing in krow depends on where it is.
+#
+# The controller needs no RBAC of krow's making in the runner namespace: with
+# `flags.watchSingleNamespace` empty (the default) its chart renders a ClusterRole and a
+# ClusterRoleBinding, so it can reconcile runners in any namespace, and GitHub's scale set chart
+# adds a Role and RoleBinding in the runner namespace for it. Setting `flags.watchSingleNamespace` would
+# replace the ClusterRole with Roles in one namespace — if you set it, it must name the value
+# `arc.namespace` resolves to, or the controller reconciles nothing and logs a forbidden error on
+# every pass.
+arcController:
+  # OFF. This is the path Chart.yaml's `condition:` reads, and it is the only switch that works —
+  # `enabled:` in a dependency entry is ignored, because Helm enables every dependency before it
+  # evaluates conditions.
+  install: false
+  # Empty means krow's release namespace. See the note above.
+  namespaceOverride: ""
+  replicaCount: 1
+  image:
+    repository: ghcr.io/actions/gha-runner-scale-set-controller
+    pullPolicy: IfNotPresent
+    # Empty means the subchart's appVersion, which is 0.12.1 — the version charts/ was pulled at.
+    # Setting it to something else means running a controller against the CRDs of another version,
+    # which is caveat 1 from the other direction.
+    tag: ""
+  serviceAccount:
+    create: true
+    name: ""
+  # ARC's controller ships no resources at all, which in a namespace carrying a LimitRange or a
+  # quota is a pod the apiserver refuses. Modest, and it is a reconciler: it watches objects and
+  # writes objects, and does no work proportional to what the runners do.
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+  flags:
+    # Empty = watch every namespace through a ClusterRole, which is what lets the controller in
+    # krow's namespace reconcile runners in arc.namespace. Read the note above before setting it.
+    watchSingleNamespace: ""
+
+# ------------------------------------------------------------------------
+# Runner scale sets are NOT installed by this chart. They were vendored here as
+# `arcRunnerSet` / `arcRunnerSetSecond` until 2026-11 — one copy-pasted block per
+# repository — and were removed. Install each with GitHub's own chart into
+# arc.namespace (docs/RUNNERS.md has the commands) and list it in
+# arc.repositories so its runs link back to the repository. A leftover
+# `arcRunnerSet:` block in your values is ignored.
+
+# ------------------------------------------------------------------------
+# The runtime catalog: declarative data, never code.
+#
+# The image ships defaults at /etc/krow/catalog. Anything set here becomes a
+# ConfigMap mounted at that path, which REPLACES the baked-in defaults rather
+# than merging with them — that is how a volume mount over a directory works,
+# and pretending otherwise would silently drop runtimes. If you override, copy
+# the entries you still want from the repo's catalog/ directory.
+#
+#   catalog:
+#     runtimes:
+#       python-3.13.yaml: |
+#         apiVersion: krow.dev/v1alpha1
+#         kind: Runtime
+#         ...
+# ------------------------------------------------------------------------
+catalog:
+  runtimes: {}
+
+# ------------------------------------------------------------------------
+# Ingress.
+#
+# READ THIS BEFORE ENABLING. Anyone who can reach the UI can create a Job that
+# runs arbitrary code in the cluster, as the job ServiceAccount. Exposing it with
+# no authentication at all is equivalent to publishing a remote code execution
+# endpoint.
+#
+# So the chart refuses to render an Ingress unless one of three things is true:
+# auth.enabled=true (krow's own accounts and roles), ingress.annotations attaches
+# an authentication middleware in front, or ingress.acknowledgeNoAuth states that
+# it is enforced another way — a VPN, a service mesh, an authenticating proxy.
+#
+# With auth.enabled=true it also refuses unless auth.secureCookie=true: an Ingress
+# means TLS, and a session cookie without Secure is a session anything on the path
+# can read.
+#
+# Traefik forward-auth example:
+#   ingress:
+#     enabled: true
+#     host: krow.internal.example.com
+#     annotations:
+#       traefik.ingress.kubernetes.io/router.middlewares: infra-forward-auth@kubernetescrd
+# ------------------------------------------------------------------------
+ingress:
+  enabled: false
+  className: traefik
+  host: krow.example.com
+  annotations: {}
+  tls: []
+  # Set to true only if authentication is enforced outside this chart.
+  acknowledgeNoAuth: false
+  # A second Ingress that publishes /hooks/ and nothing else (audit INFRA-8), so a forge can deliver
+  # webhooks to an instance whose screens stay on the internal network. Independent of
+  # ingress.enabled: turn this on alone to expose the hooks without the UI.
+  #
+  # No authentication middleware is needed in front of it, and none is asked for: every delivery is
+  # checked against forge.github.webhookExistingSecret (HMAC for GitHub and Bitbucket, the token for
+  # GitLab), and the render refuses this block when that secret is not set — the route would then
+  # refuse every delivery, and an exposed path that can only answer 401 is a misconfiguration.
+  hooks:
+    enabled: false
+    # The public host the forge posts to. Required: usually not the UI's host.
+    host: ""
+    # Empty means ingress.className.
+    className: ""
+    annotations: {}
+    tls: []
+
+# ------------------------------------------------------------------------
+# NetworkPolicy for the krow pod itself. (The restrictive policy on each
+# emitted workload is a separate thing, produced by the manifest emitter per
+# definition — not by this chart.)
+#
+# Egress: the apiserver, cluster DNS, SSH for Scan hosts, and outbound HTTPS
+# when — and only when — single sign-on is configured. Two features krow gained
+# after this policy was written do reach outside the cluster, and a policy that
+# silently blocks one of them fails as a timeout with nothing naming the cause:
+#
+#   auth.oidc   discovery and token exchange, over TLS to the issuer. Covered by
+#               allowOIDCEgress below, which renders only when an issuer is set.
+#   notify      the webhook targets (notify.targets), whose URLs come from
+#               Secrets because a webhook URL is a credential. The chart cannot
+#               know their address or their port, so they are what
+#               extraEgressRules is for. See the note there.
+# ------------------------------------------------------------------------
+networkPolicy:
+  enabled: true
+  # The apiserver endpoint. On most clusters the default Service (10.96.0.1/32
+  # style) is not what the kubelet resolves, so this defaults to the whole
+  # cluster CIDR being denied and the apiserver allowed by port only. Override
+  # apiServerCIDR when you know the real endpoint — a /32 is much better than
+  # "any address on port 6443".
+  apiServerCIDR: ""
+  apiServerPort: 6443
+  # Which pods may reach the UI on 8080.
+  #
+  # Read this as an access-control setting, because that is what it is: with
+  # auth.enabled off (the default), anything that can reach the UI can create a
+  # Job that runs arbitrary code in the jobs namespace.
+  #
+  # Empty means "only pods in the release namespace". That is NOT the same as a
+  # NetworkPolicy with no `from`, which admits every source in the cluster —
+  # earlier versions of this chart rendered the latter and described it as the
+  # former. Set allowIngressFromAnySource below if you want it, knowingly.
+  #
+  # In production, list the one namespace that legitimately needs to reach krow:
+  #   ingressFrom:
+  #     - namespaceSelector:
+  #         matchLabels:
+  #           kubernetes.io/metadata.name: traefik
+  ingressFrom: []
+  # Admit every pod in the cluster (render no `from` at all). Only reasonable
+  # where something in front of krow does the authorising and the cluster's own
+  # workloads are trusted.
+  allowIngressFromAnySource: false
+  # Let krow open SSH connections, for Scan hosts on the credential form.
+  #
+  # On, because the alternative is a control that is offered and silently blocked
+  # — and because an Ansible job that reaches hosts over SSH needs a known_hosts,
+  # which was previously produced by hand somewhere else and pasted. That paste is
+  # where it went wrong: keyed on the inventory alias instead of the address it
+  # connects to, which fails against every host with a file that looks correct.
+  #
+  # It is genuinely open — TCP 22 to any address krow can route to — because the
+  # hosts come out of a form and no narrower rule can be written in advance.
+  # Narrowing it to a declared set is planned; until then this is stated plainly
+  # rather than dressed up. What limits it today is that the port is fixed by the
+  # scanner and not settable from a request, that the route needs the author role,
+  # and that no scanner exists unless krow.allowSecretCreation is on.
+  #
+  # Turn it off if that trade is wrong for your cluster. The form then says to run
+  # `ssh-keyscan <host>` yourself and paste it, which is what it did before.
+  allowHostKeyScanEgress: true
+  # Let krow reach the single sign-on provider.
+  #
+  # Rendered only when auth.oidc.issuer is set, so an install without SSO gains
+  # no egress from it and the default render is unchanged. Left at the default it
+  # is TCP 443 to any address krow can route to, because an issuer is a hostname
+  # and a NetworkPolicy takes CIDRs — narrow it with oidcEgressCIDRs below, which
+  # is worth doing here in a way it is not for SSH: a provider has one address.
+  #
+  # False removes the rule, for an operator writing their own in
+  # extraEgressRules. It does not disable SSO — it disables the rule that lets
+  # SSO work, and the symptom is a sign-in that times out.
+  allowOIDCEgress: true
+  # The issuer's addresses, when you know them: ["203.0.113.10/32"]. Empty means
+  # the rule names a port and no destination.
+  #
+  # Check them again after a provider migration. A stale /32 here is a sign-in
+  # that stops working at a moment nothing else changed.
+  oidcEgressCIDRs: []
+  # Anything else krow must reach. Full NetworkPolicyEgressRule entries, appended
+  # as written.
+  #
+  # NOTIFICATION TARGETS GO HERE. `notify` POSTs to the URLs in notify.targets,
+  # which come from Secrets because a webhook URL is a credential — so this
+  # chart cannot write the rule for you, and without one the
+  # notification is attempted, times out, and is recorded as failed to deliver:
+  #
+  #   extraEgressRules:
+  #     - ports:
+  #         - protocol: TCP
+  #           port: 443
+  extraEgressRules: []
+
+# ------------------------------------------------------------------------
+# Secrets.
+#
+# krow never stores, reads or transmits the value of a *job's* secret. It holds
+# references to Secret objects and the kubelet resolves them.
+#
+# One qualification, added when authentication did: with auth.bootstrapPassword
+# set, the chart creates one Secret of its own for the first administrator's
+# password. That is the product's own configuration rather than a job's credential,
+# it is read once when the account table is empty, and auth.existingSecret avoids
+# it entirely. The guarantee below is about the emitted workloads and is unchanged.
+#
+# allowCreation grants the product `create` on secrets in the jobs namespace —
+# and only create, never update, patch or delete — so a developer can register a
+# git token from the Credentials screen instead of asking an operator to run kubectl.
+#
+# This is gray area 1, resolved as option B. It WEAKENS the guarantee above to:
+#
+#   krow never stores or reads the value of a secret; at your explicit request
+#   it forwards one, once.
+#
+# What still holds with it on, and is enforced rather than promised:
+#   - the write path is one package (internal/krow/secretwrite) with one method,
+#     Create. A test fails the build if typed Secret handling appears anywhere
+#     else in the codebase.
+#   - every Secret krow reads is read through the metadata-only client, whose
+#     PartialObjectMetadata type has no field a value could land in.
+#   - values are never written to SQLite, never logged, and never rendered — not
+#     even back into the form after a validation error.
+#   - the RBAC grants no update, patch or delete, so krow cannot change or remove
+#     a Secret once written. It does NOT stop krow reading one back: the library
+#     needs `list`, and a Kubernetes list returns whole objects including data.
+#     That guarantee is a property of the code above, not of this Role.
+#
+# Off by default, and off means there are no credentials at all rather than a
+# read-only library: a credential exists only if krow created the Secret behind
+# it, so an instance that cannot write one cannot register one. The Credentials
+# screen says exactly that instead of offering a form every submission
+# would refuse.
+# ------------------------------------------------------------------------
+# Project and Inventory custom resources: repositories and fleets as Kubernetes objects.
+#
+# This is the GitOps door for the library. With it on, a Project or an Inventory applied by Argo CD
+# (or a pipeline, or kubectl) is stored by krow and kept in step with git: add a host in git, sync,
+# and krow's inventory has it. Such a row is read-only on the screens, with a GitOps badge.
+#
+# Job templates are not declared here. They are authored on the screen only since 2026-11-17, when
+# the Definition and Runtime CRDs were removed (see CHANGELOG.md for the upgrade order).
+#
+# Off by default, and the default is about *failure modes* rather than about opinion. The reconcilers
+# need the CRDs installed and RBAC on a group nothing else touches; an instance that has not asked for
+# GitOps must not have a component that logs a watch error for a resource it will never use.
+#
+# The CRDs live in crds/ and Helm installs them before the templates when this chart is installed.
+# Helm never *upgrades* or deletes a file in crds/ — apply a newer one with `kubectl apply -f`.
+crd:
+  enabled: false
+  # Which namespace Project and Inventory resources are read from. Empty means the release namespace,
+  # which is the arrangement to prefer: declaring one then means write access *there* rather than to
+  # the namespace jobs run in, and those are two different permissions on purpose.
+  namespace: ""
+  # Which organisation a repository or an inventory arriving from git belongs to, by name. Empty means
+  # "default" — the organisation krow ensures exists on every start.
+  #
+  # It decides *who can see them*, so it is worth a thought rather than a default: a repository stamped
+  # with an organisation nobody here belongs to is one nobody but an administrator can author a job
+  # from. If your teams are separated by organisation and your GitOps repository is one team's, name
+  # that team here.
+  #
+  # The organisation must already exist — an unknown name fails the start rather than creating one,
+  # because an organisation created from a flag has no members, and a job nobody can see is the failure
+  # this setting exists to avoid. Create it on the Organisations screen, where memberships are set in
+  # the same visit.
+  #
+  # Deliberately *not* a field of the resources. A CR naming its own organisation would turn write
+  # access to one namespace of custom resources into write access to every team's library. The
+  # instance decides, once, here.
+  organisation: ""
+  # Removed. The screens no longer write Definition, Runtime, Project or Inventory resources: two
+  # writers for one object is a fight krow cannot detect. Ignored if still set — kept here so that an
+  # upgrade with --reuse-values renders, and NOTES.txt says so. Objects published while it was on stay
+  # in the cluster and are read-only on the screens: change them in git.
+  authoring: false
+
+# Repositories and fleets this release declares, rendered as Project and Inventory resources in the
+# namespace krow reads them from (crd.namespace, else the release's). Empty by default; needs
+# crd.enabled. Each entry is the resource's name plus its spec, written as the CRD declares it — see
+# examples/library-crs.yaml, and `kubectl explain project.spec` once the CRDs are installed.
+#
+# Kept in step with git: change an entry, sync, and krow's row follows. Remove an entry and the row
+# goes too — unless a job still names the inventory, in which case krow keeps the row and says why.
+# The rows are read-only on the screens.
+#
+# Rendering refuses an entry when the cluster does not serve the kind: Helm installs crds/ only on
+# first install, so an older cluster may lack one (`kubectl apply -f deploy/helm/krow/crds/`). Offline
+# rendering needs `--api-versions krow.dev/v1alpha1/Project --api-versions krow.dev/v1alpha1/Inventory`.
+#
+#   projects:
+#     - name: infra
+#       displayName: Infrastructure playbooks
+#       url: https://github.com/acme/infra.git
+#       defaultRefKind: commit
+#       defaultRevision: 0123456789abcdef0123456789abcdef01234567
+#       credentialRef: github-token
+#   inventories:
+#     - name: edge-fleet
+#       displayName: Edge fleet
+#       content: |
+#         [edge]
+#         edge-01 ansible_host=10.42.7.11
+#       knownHosts: |
+#         10.42.7.11 ssh-ed25519 AAAA...
+#     # Hosts from a file in a declared repository instead of `content` (INI, or YAML for .yml/.yaml),
+#     # read by the repository's sync Job; the jobs using it are re-applied when a sync changes it.
+#     # Moving an inventory here: commit the file, replace `content` with `source`, keep `knownHosts`.
+#     - name: docker-hosts
+#       source:
+#         project: infra
+#         path: inventory/docker.yml
+#       knownHosts: |
+#         10.42.7.20 ssh-ed25519 AAAA...
+projects: []
+inventories: []
+
+secrets:
+  allowCreation: false
+  # Whether forgetting a credential also removes the Secret krow created for it.
+  #
+  # Off by default, and that default protects a stated guarantee: without this verb krow can write a
+  # Secret and can never modify or remove one afterwards, which is what makes "forwards one value,
+  # once" true rather than merely intended. A compromised krow cannot destroy your credentials.
+  #
+  # What being off costs: deleting a credential leaves its Secret in the cluster, and because the
+  # Secret's name is derived from the credential name, registering that name again is refused. The
+  # Credentials screen prints the kubectl command to remove it.
+  #
+  # When on, krow deletes by *label selector* — the apiserver only removes objects carrying krow's
+  # own managed-by label, and krow never reads one.
+  allowDeletion: false
+
+# ------------------------------------------------------------------------
+# Authentication.
+#
+# krow has its own accounts, roles and sessions. This reverses what earlier
+# versions of this chart said — that authentication belongs in front of the
+# product — and the reason it changed is that "who may launch this job" and "who
+# may read this credential" are questions about product objects, which a reverse
+# proxy in front cannot answer.
+#
+# Four roles, cumulative:
+#   viewer    read definitions, history and logs
+#   operator  + run an existing job, suspend or resume it
+#   author    + create and edit jobs, repositories and credentials
+#   admin     + manage accounts, organisations and memberships
+#
+# **Off by default, and that default is compatibility rather than an opinion.**
+# An existing install upgrading to this version must not become unreachable
+# because nobody had a password yet. With it off, anyone who can reach the UI can
+# run arbitrary code in the jobs namespace — the binary says so at startup, and
+# enabling an Ingress without either this or an external auth layer is refused.
+#
+# On a FRESH install with auth.enabled=true you must supply the first
+# administrator's password, or krow refuses to start rather than inventing one and
+# printing it into a log that keeps it for ever. Two ways:
+#
+#   auth:
+#     enabled: true
+#     existingSecret: krow-bootstrap     # preferred: a Secret you made, with key
+#                                        # KROW_BOOTSTRAP_ADMIN_PASSWORD
+#
+#   auth:
+#     enabled: true
+#     bootstrapPassword: "choose-something-long"   # convenient, but this lands in
+#                                                  # Helm's release history
+#
+# Either way the account is flagged must-change-password: it cannot reach anything
+# until it has chosen a new one.
+# ------------------------------------------------------------------------
+auth:
+  enabled: false
+  # RECOVERY. A Secret you create holding a new password for the administrator named by
+  # bootstrapUsername, re-applied at the next start.
+  #
+  # This is the answer to "we lost the admin password", and it is the only one: krow has no reset
+  # tokens and no email — schema/krow/0004_identity.sql rejected both, on the grounds that an
+  # operator who has lost the admin password has kubectl. This is that, made declarative.
+  #
+  #   kubectl create secret generic krow-reset -n <ns>   #     --from-literal=KROW_RESET_ADMIN_PASSWORD='a-temporary-value'
+  #   helm upgrade ... --set auth.resetPasswordSecret=krow-reset
+  #   # sign in, choose a new password when prompted, then:
+  #   helm upgrade ... --set auth.resetPasswordSecret=""
+  #
+  # It is deliberately not bootstrapPassword. That one is read only when the account table is empty;
+  # making it authoritative on every start would revert a chosen password on every pod restart, so a
+  # node drain or a chart upgrade would lock the administrator out of their own account.
+  #
+  # The reset flags must-change-password and ends every session of that account. **Remove it once
+  # you are back in**: left in place it re-applies on every start, which is a permanent way in for
+  # anyone who can read that Secret.
+  resetPasswordSecret: ""
+  resetPasswordSecretKey: KROW_RESET_ADMIN_PASSWORD
+  # The first administrator's username, created only when no accounts exist.
+  bootstrapUsername: admin
+  # Supplying this makes the chart create a Secret. See the note above about Helm's
+  # release history.
+  bootstrapPassword: ""
+  # A Secret you created, carrying the key KROW_BOOTSTRAP_ADMIN_PASSWORD. Takes
+  # precedence over bootstrapPassword.
+  existingSecret: ""
+  # Mark the session cookie Secure and switch it to the __Host- prefix, which is the
+  # strongest scoping a cookie can have. **Set this whenever krow is reached over
+  # TLS** — which is any install with an Ingress. Left off by default because over
+  # plain HTTP a Secure cookie is simply never sent, and the failure looks like a
+  # login that silently does nothing.
+  secureCookie: false
+  # How long a session survives without a request. Slid forward on activity, so this
+  # is an idle timeout rather than a session length.
+  sessionIdle: 12h
+  # The networks of the proxies in front of krow (the Ingress controller's pods), comma-separated
+  # CIDRs or addresses. Only a request from one of them has its X-Forwarded-For believed.
+  #
+  # **Set it whenever an Ingress is in front.** Left empty, every request comes from the controller,
+  # so the sign-in throttle sees one client: five wrong passwords typed for `admin` by anyone lock the
+  # administrator out for everybody, for 15 minutes, and again after (audit SEC-40).
+  trustedProxyCIDRs: ""
+  # How long a session lives at most, however active, counted from the sign-in. A role is read at
+  # sign-in, so this is also how long someone removed at the identity provider keeps theirs.
+  sessionMax: 168h
+
+  # Single sign-on, through OpenID Connect.
+  #
+  # Not a razor question: every organisation large enough to run this has an identity provider and a
+  # policy against local accounts, so it is an entry condition rather than a feature. Needs
+  # auth.enabled — an SSO sign-in ends in a krow session, and sessions exist only when accounts do.
+  #
+  # **Local passwords stay enabled alongside it unless `only` is set.** The bootstrap administrator
+  # is the way back in when the provider is unreachable, misconfigured or has just rotated a client
+  # secret, and being locked out of the tool that runs your jobs by an outage in a different system
+  # is the worse failure. Turn `only` on when policy requires it and you have accepted that trade.
+  oidc:
+    # The issuer URL — the base, not the discovery document. Empty leaves the login screen as it is.
+    # Must be https: krow validates the ID token by the TLS connection it arrived over rather than by
+    # its signature (OIDC Core 3.1.3.7), so plaintext here would mean trusting an unverified token
+    # from an unauthenticated peer. Startup refuses it.
+    issuer: ""
+    clientID: ""
+    # A Secret you created, carrying the key below. There is no plaintext value here and no flag for
+    # one: a client secret on a command line is a client secret in every `ps` and in the pod spec.
+    clientSecret:
+      existingSecret: ""
+      key: KROW_OIDC_CLIENT_SECRET
+    # krow's own callback, absolute — e.g. https://krow.example.com/login/sso/callback. Configured
+    # and never derived from the Host header, which is the whole control: a redirect_uri built from a
+    # header is one an attacker can aim, and the provider would send the code wherever it was told.
+    redirectURL: ""
+    # Extra scopes beyond `openid`. Empty means profile and email, which is where the username and
+    # display name come from.
+    scopes: ""
+    # Which claim becomes the krow username. Empty tries preferred_username, then email, then sub —
+    # readability first, with sub last because it is the only one guaranteed to exist.
+    usernameClaim: ""
+    # Which claim carries the group list, for the role mapping below.
+    groupsClaim: groups
+    # role=group, comma separated, e.g. "admin=platform-sre,author=developers". The *strongest*
+    # match wins, so somebody in two mapped groups gets the higher role — first-match would make the
+    # outcome depend on the order the provider serialised a set in.
+    #
+    # The role is recomputed at every sign-in. That is the point of mapping it rather than storing
+    # it: removing somebody from the admins group in the directory has to take their admin away here
+    # at their next sign-in, or the mapping is decoration.
+    roleMap: ""
+    # group=organisation:role, comma separated, e.g.
+    # "platform-sre=infra:admin,developers=apps:author". This is the *organisation* mapping: it says
+    # which group grants which role inside which organisation, where roleMap above says what somebody
+    # may do outside every organisation.
+    #
+    # The organisation and the membership are **created just in time**. The first sign-in by somebody
+    # in `platform-sre` creates the organisation `infra` if it does not exist and adds them to it as an
+    # admin; the account is created just in time already.
+    #
+    # Nothing here is state the values do not re-derive. Memberships are recomputed at every sign-in,
+    # additions *and removals*, for roleMap's reason one scope down: a membership that survived the
+    # group claim being taken away is stored authorisation, and the mapping would be decoration.
+    #
+    # The consequence to know before configuring it: **the mapping owns exactly the organisations it
+    # names.** Inside one of those, a membership an administrator adds on the organisations screen is
+    # reverted at that account's next sign-in — the screen says so on the card. An organisation left
+    # out of this string is managed by hand and is never touched by a sign-in, so the two styles can
+    # coexist in one install.
+    #
+    # Organisation names are **not slugified**. A name must be a lowercase DNS label of at most 40
+    # characters, so a directory group called "Platform SRE" is written as
+    # "Platform SRE=platform-sre:admin" — the group on the left keeps the directory's spelling (matched
+    # case-insensitively), the organisation on the right is the name krow will show. A name krow would
+    # refuse fails startup rather than one person's first sign-in.
+    organisationMap: ""
+    # What an authenticated user whose groups match nothing gets. Viewer, and the default matters:
+    # authenticating says who somebody is, never what they may do.
+    defaultRole: viewer
+    # The sign-in button's text. "Sign in with Okta" reads; "Sign in with SSO" is a phrase nobody's
+    # internal documentation uses.
+    label: ""
+    # Remove the local password form entirely. See the warning above.
+    only: false
+    # The CA that signed the issuer's certificate, when it is an internal one. A Secret you created
+    # (e.g. `kubectl create secret generic keycloak-ca --from-file=ca.crt`), mounted read-only and
+    # named to krow by KROW_OIDC_CA_FILE. Empty name: the system roots alone.
+    #
+    # Added to the system roots, never substituted, and there is no value to skip verification: the
+    # TLS connection is what authenticates the token (see `issuer`), so an unverified one would make
+    # the token unauthenticated. A file that holds no PEM certificate fails startup, and a Secret that
+    # does not exist keeps the pod in ContainerCreating: SSO without its CA would fail anyway.
+    #
+    # The NetworkPolicy is unchanged by this: the destination is still the issuer, which
+    # networkPolicy.allowOIDCEgress / oidcEgressCIDRs already cover.
+    caSecret:
+      name: ""
+      key: ca.crt
+
+# ------------------------------------------------------------------------
+# Log retention.
+#
+# A CronJob, not a timer inside krow. Deleting old logs on a schedule is the
+# shape of work krow exists to compile into a CronJob, so implementing it as a
+# loop in the server would have meant shipping the one component the README says
+# the product does not have. kube-controller-manager triggers it; krow's own
+# binary does one pass and exits.
+#
+# On by default, because the failure it prevents is silent: log shards accumulate
+# for the life of the install, and the first symptom of a full volume is capture
+# failing with no reason attached. **Upgrading with this at its default will
+# delete shards older than logDays.** Set logDays to 0 to keep everything — past
+# days are then still sealed, which is bookkeeping and not deletion.
+#
+# What is dropped is the *output* of an old run, never the fact that it ran: the
+# execution row stays and reports its logs as `expired`, which the UI shows as a
+# date rather than as a loss.
+#
+# Metadata retention — deleting the history rows themselves — is metadataDays
+# below, off by default: a row is ~300 bytes and a year of them is a report.
+# ------------------------------------------------------------------------
+retention:
+  enabled: true
+  logDays: 30
+  # How long execution *history rows* are kept, children included. 0 keeps them for ever, which
+  # is the default: rows are small and a year of them is a report. When set, it must be at least
+  # logDays — the pass refuses otherwise, because a deleted row is the only pointer to its logs.
+  metadataDays: 0
+  # How long Activity Stream entries (who changed what, every launch included) are kept. 0 keeps
+  # them for ever. A year by default, which is also what AWX keeps of its own activity stream.
+  activityDays: 365
+  # Daily, off the hour. Nothing depends on the exact minute; a shard day is UTC
+  # and the CronJob is pinned to UTC so a clock change cannot double-run it.
+  schedule: "17 3 * * *"
+  # A pass is a handful of unlinks and one UPDATE per dropped day. The deadline is
+  # generous and bounded anyway: a batch job holding the archive's write lock for
+  # ever is an outage of the product it maintains.
+  deadlineSeconds: 600
+  resources:
+    requests:
+      cpu: 20m
+      memory: 64Mi
+    limits:
+      cpu: 250m
+      memory: 256Mi
+
+# ------------------------------------------------------------------------
+# Archive backup.
+#
+# The PVC comment says the archive is the one thing here that cannot be
+# regenerated: a definition comes back from a form, execution history comes back
+# from nothing. `helm.sh/resource-policy: keep` protects it from Helm and from
+# nothing else — a corrupt volume, a deleted PV, a fat-fingered `kubectl delete
+# pvc` all still lose it. This is the copy that survives those.
+#
+# **`sqlite3 .backup` and not `cp`.** The archive is open in WAL mode by a running
+# krow, and copying the file out from under a live writer yields a database that
+# restores as far as the last checkpoint and loses everything after it — silently,
+# because the result is a valid SQLite file. The backup API takes a consistent
+# snapshot of a database being written to, which is the entire reason it exists.
+#
+# **The log shards are NOT copied.** They are the bulk of the volume, they are
+# already bounded by `retention` above, and their loss degrades to a state the
+# product already defines: an execution whose logs are gone reports them as
+# `expired`, which the UI shows as a date rather than as an error. So a restore
+# from this backup gives back every definition, every account and the full history
+# of what ran — with the output of old runs missing.
+#
+# Off by default: it needs an NFS export that exists.
+# ------------------------------------------------------------------------
+dbBackup:
+  enabled: false
+  schedule: "0 1 * * *"      # daily at 01:00
+  retentionDays: 15
+  # The one image in this chart that is not krow's own — the distroless runtime
+  # has no shell and no sqlite3, which is the point of it. Pinned to a version
+  # rather than :latest so a moving tag cannot change what runs here; Renovate
+  # follows it.
+  image: docker.io/alpine/sqlite:3.53.2
+  nfs:
+    server: nas.example.com
+    path: /mnt/nas-backup/backup
+  resources:
+    requests:
+      cpu: 20m
+      memory: 64Mi
+    limits:
+      cpu: 250m
+      memory: 256Mi
+
+# Extra environment for the krow container, e.g. GOMEMLIMIT.
+extraEnv: []
+# Extra volumes for the krow pod, and where the krow container mounts them, as raw pod-spec entries.
+# For a file krow reads that this chart has no value for. A CA for SSO has one: auth.oidc.caSecret.
+# The root filesystem is read-only, so mount with `readOnly: true` unless krow must write there.
+extraVolumes: []
+extraVolumeMounts: []
+
+# ------------------------------------------------------------------------
+# Notification targets: where a job's "notify" settings send their message.
+#
+# Each target is a name a job picks on its Notifications tab, and a Secret that
+# holds the webhook URL — never the URL itself, because anyone holding a chat
+# webhook can post as that integration. The target named "default" is the one a
+# job uses when it names none.
+#
+#   notify:
+#     targets:
+#       - name: default
+#         existingSecret: krow-notify        # kubectl create secret generic krow-notify --from-literal=url=https://…
+#         existingSecretKey: url             # optional, "url" when omitted
+#       - name: platform-alerts
+#         existingSecret: krow-notify-platform
+#
+# The pod must be able to reach the URL: see networkPolicy.extraEgressRules.
+# ------------------------------------------------------------------------
+notify:
+  targets: []
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+
+# Override the resource-name prefix (default: release name — see krow.fullname).
+fullnameOverride: ""
+
+# What is left of the forge integration.
+#
+# This block used to configure ref resolution: an API root, the clone-URL hosts it answered for, a
+# personal access token, and a list of `KROW_FORGE_TOKEN_*` variables for the connections
+# registered on the Git screen. All of it is gone. A definition that follows a branch is resolved
+# by `git fetch` inside the clone container, with the credential the repository already carries —
+# so the question needed no API, no token and no host allowlist, and it is now answered on every
+# occurrence including the scheduled ones krow is not running for.
+#
+# One setting survives, and it has nothing to do with resolving a ref:
+forge:
+  github:
+    # There is no API root here any more, and that absence is the point: krow makes no outbound
+    # request to a forge at all. Resolving a ref went to the clone container, which reaches the
+    # forge from inside the job; registering a runner needed a GitHub App to mint a token, and
+    # ARC holds that credential now — `githubConfigSecret` on the scale set — with krow only
+    # reading the pods it produces. See the `arc` block.
+    #
+    # A `forge.github.api` value here would render a `-github-api` flag the binary no longer
+    # defines, and Go's flag package exits on an unknown flag: the pod would crash-loop with the
+    # reason one line into its log. Left out rather than accepted-and-ignored for that reason.
+
+    # The webhook signing secret, as an existing Secret this chart does not create.
+    #
+    # Empty is the default and is fail-closed: with no secret, POST /hooks/{github,gitlab,bitbucket}
+    # refuses every delivery with a 401. That is deliberate — the route creates Jobs, so "nothing
+    # configured" has to mean unreachable and never "no signature expected".
+    #
+    # This is about krow's own definitions and nothing else. ARC does not use it: a runner scale
+    # set authenticates outbound to GitHub with its own credential and receives no deliveries here.
+    webhookExistingSecret: ""
+    webhookExistingSecretKey: ""
+
+# Where emitted jobs pull their images from.
+#
+# The problem this exists for is a quota, not a preference: an unauthenticated Docker Hub pull is
+# rate-limited per IP, so on any cluster of size the jobs eventually fail to start for a reason that has
+# nothing to do with the jobs. The catalog can of course name any registry directly — it is data — and
+# this is here so that retargeting every descriptor is one value rather than a fork.
+registry:
+  # Replaces the registry *host* of every image krow emits: the runtime image, the dependency-installer
+  # image and the git clone image. Empty rewrites nothing, which is the default.
+  #
+  #   mirror: 123456.dkr.ecr.eu-west-1.amazonaws.com
+  #
+  # The repository path and the digest are kept. That is what makes this safe rather than a way to
+  # substitute code: the reference stays `…@sha256:…`, so a mirror serving different bytes fails the pull
+  # instead of running something else. The digest is the trust anchor, not the host.
+  #
+  # Two things to know before setting it. The repositories have to exist in the mirror — ECR does not
+  # create them on push — and pull-through cache rules are the usual way to arrange that. And the images
+  # must be mirrored *by digest*, or the pull fails, which is the check working rather than a problem.
+  mirror: ""
+
+  # Secret names put on the job ServiceAccount, so every pod it runs inherits them.
+  #
+  # **Prefer needing none.** On EKS with a node IAM role the kubelet authenticates to ECR by itself, and
+  # on GKE and AKS the equivalent is true — which leaves no long-lived credential in the cluster to
+  # rotate, and nothing that expires at 3am while a CronJob is starting.
+  #
+  # krow does not create these Secrets and never reads them; it names them and nothing more. A pull
+  # credential is not a job credential, which is why it does not go through the library.
+  #
+  # If you do need one for ECR, the token expires every 12 hours, so something has to refresh it — and
+  # that something must not be krow. A CronJob that fires at 3am has to be able to pull with krow
+  # switched off, so a pull credential that depended on the product being alive would be a job that
+  # fails when the UI is down. Use the kubelet credential provider, or a CronJob of your own.
+  imagePullSecrets: []
+
+# Ceilings an operator puts on what an author may ask for.
+limits:
+  # The longest an emitted job may run, in seconds. Empty or 0 means no ceiling, which is what every install
+  # had before this existed.
+  #
+  # It is also **applied when a job names no timeout**, and that is the point rather than a convenience:
+  # activeDeadlineSeconds is optional in Kubernetes, and absent means "run until you finish or the node dies".
+  # A ceiling that only refused larger explicit values would leave the unbounded case unbounded — and the
+  # unbounded case is the one you reach by leaving a field blank in a section behind the advanced toggle.
+  #
+  # Enforced by the Job controller and not by krow, so it holds with the product switched off. What krow does
+  # is decide the number that reaches the manifest; the killing is Kubernetes'.
+  #
+  # Set it if authors are not the same people as whoever pays for the nodes. 86400 (a day) is a reasonable
+  # first value: long enough that no legitimate batch job hits it, short enough that a hung one is noticed.
+  maxActiveDeadlineSeconds: ""

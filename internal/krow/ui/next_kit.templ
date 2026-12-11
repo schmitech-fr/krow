@@ -1,0 +1,553 @@
+package ui
+
+// The modern skin's shell and component kit (see next.go). Every visual decision is a
+// Tailwind utility here; theme/theme.css only names the tokens those utilities resolve to.
+
+// NextLayout is the page chrome: a sidebar of icons and words on a wide screen, a drawer behind a
+// menu button on a phone. The drawer is a checkbox and a label — no script — so the navigation
+// still opens with JavaScript blocked.
+templ NextLayout(nav Nav) {
+	<!DOCTYPE html>
+	<html lang="en">
+		<head>
+			<meta charset="utf-8"/>
+			<meta name="viewport" content="width=device-width, initial-scale=1"/>
+			<title>{ nav.Title } · krow</title>
+			<link rel="icon" href={ AssetURL("favicon.ico") } sizes="any"/>
+			<link rel="icon" type="image/svg+xml" href={ AssetURL("favicon.svg") }/>
+			<link rel="stylesheet" href={ AssetURL("next.css") }/>
+			<script src={ AssetURL("htmx.min.js") } defer></script>
+			<script src={ AssetURL("live.js") } defer></script>
+			<script src={ AssetURL("copy.js") } defer></script>
+			<script src={ AssetURL("confirm.js") } defer></script>
+			<script src={ AssetURL("rowmenu.js") } defer></script>
+			// Not deferred: it sets the wrap preference on <html> before the output is painted, so a
+			// reader who turned wrapping off does not see the log reflow on every page load.
+			<script src={ AssetURL("wrap.js") }></script>
+			<script src={ AssetURL("theme.js") }></script>
+			<script src={ AssetURL("launch.js") } defer></script>
+			<script src={ AssetURL("palette.js") } defer></script>
+			<script src={ AssetURL("editor.js") } defer></script>
+		</head>
+		<body class="relative min-h-dvh">
+			// The sidebar is fixed, so on a long page its background would stop at the first screen in
+			// a full-page capture or a print. This strip under it runs the whole document height.
+			<div class="absolute inset-y-0 left-0 hidden w-64 border-r border-line bg-surface lg:block" aria-hidden="true"></div>
+			<input id="navtoggle" type="checkbox" class="peer sr-only"/>
+			// Phone top bar.
+			<header class="sticky top-0 z-30 flex h-14 items-center gap-3 border-b border-line bg-surface/85 px-4 backdrop-blur lg:hidden">
+				<label for="navtoggle" class="-ml-1 grid size-9 cursor-pointer place-items-center rounded-lg text-ink-2 hover:bg-sunken" aria-label="Menu">
+					@icon("menu", "size-5")
+				</label>
+				@brand()
+				<div class="ml-auto flex items-center gap-2">
+					if nav.Demo {
+						@demoPill()
+					}
+				</div>
+			</header>
+			// Scrim behind the open drawer.
+			<label for="navtoggle" class="fixed inset-0 z-40 hidden bg-black/40 backdrop-blur-[2px] peer-checked:block lg:peer-checked:hidden" aria-hidden="true"></label>
+			<aside class="fixed inset-y-0 left-0 z-50 flex w-64 -translate-x-full flex-col border-r border-line bg-surface transition-transform duration-200 peer-checked:translate-x-0 lg:translate-x-0">
+				<div class="flex h-14 items-center gap-2 px-5">
+					@brand()
+					if nav.Demo {
+						<span class="ml-auto hidden lg:inline-flex">
+							@demoPill()
+						</span>
+					}
+				</div>
+				<div class="hidden px-3 pb-3 [html[data-js]_&]:block">
+					<button type="button" data-palette-open class="flex h-9 w-full items-center gap-2 rounded-lg border border-line bg-surface-2 px-3 text-[13px] text-ink-3 hover:border-line-strong hover:text-ink-2">
+						@icon("search", "size-4")
+						Search
+					</button>
+				</div>
+				<nav class="flex-1 overflow-y-auto px-3 pb-4" aria-label="Sections">
+					@nextNavGroup("") {
+						@nextNavItem("/", "Overview", "dashboard", nav.Active == "overview")
+						@nextNavItem("/executions", "Jobs", "jobs", nav.Active == "activity") {
+							@nextRunningBadgeSlot()
+						}
+						@nextNavItem("/schedules", "Schedules", "calendar", nav.Active == "schedules")
+						if nav.Can("admin") {
+							@nextNavItem("/activity-stream", "Activity Stream", "stream", nav.Active == "activity-stream")
+						}
+					}
+					@nextNavGroup("Resources") {
+						@nextNavItem("/jobs", "Templates", "templates", nav.Active == "definitions")
+						if nav.Can("author") {
+							@nextNavItem("/templates", "Presets", "sparkles", nav.Active == "templates")
+						}
+						@nextNavItem("/repositories", "Repositories", "git", nav.Active == "repositories")
+						@nextNavItem("/credentials", "Credentials", "key", nav.Active == "credentials")
+						@nextNavItem("/inventories", "Inventories", "server", nav.Active == "inventories")
+						@nextNavItem("/runtimes", "Runtimes", "box", nav.Active == "runtimes")
+					}
+					if nav.HasIdentity() && nav.Can("admin") {
+						@nextNavGroup("Access") {
+							@nextNavItem("/admin/organisations", "Organisations", "building", nav.Active == "organisations")
+							@nextNavItem("/admin/accounts", "Accounts", "users", nav.Active == "accounts")
+						}
+					}
+				</nav>
+				<div class="border-t border-line p-3">
+					<div class="flex items-center gap-2 rounded-lg px-2 py-1.5">
+						if nav.AuthEnabled && nav.User() != "" {
+							<a href="/account" class="flex min-w-0 flex-1 items-center gap-3 rounded-md hover:text-accent" title={ "Signed in as " + nav.User() + " (" + nav.Role() + ")" }>
+								<span class="grid size-8 shrink-0 place-items-center rounded-full bg-accent/15 text-[12px] font-semibold text-accent">{ initials(nav.User()) }</span>
+								<span class="min-w-0 leading-tight">
+									<span class="block truncate text-[13px] font-medium">{ nav.User() }</span>
+									<span class="block text-[12px] text-ink-3">{ nav.Role() }</span>
+								</span>
+							</a>
+							<form method="post" action="/logout">
+								@csrf(nav.CSRF)
+								<button type="submit" class="grid size-8 place-items-center rounded-md text-ink-3 hover:bg-sunken hover:text-ink" title="Sign out" aria-label="Sign out">
+									@icon("logout", "size-4")
+								</button>
+							</form>
+						} else {
+							<span class="flex min-w-0 flex-1 items-center gap-3">
+								<span class="grid size-8 shrink-0 place-items-center rounded-full bg-sunken text-ink-3">
+									@icon("shield", "size-4")
+								</span>
+								<span class="truncate whitespace-nowrap text-[12px] text-ink-3" title="Authentication off">Auth off</span>
+							</span>
+						}
+						<button type="button" data-theme-toggle class="hidden size-8 shrink-0 place-items-center rounded-md text-ink-3 hover:bg-sunken hover:text-ink [html[data-js]_&]:grid" title="Theme" aria-label="Theme">
+							@icon("contrast", "size-4")
+						</button>
+					</div>
+				</div>
+			</aside>
+			<div class="lg:pl-64">
+				if nav.ClusterNote != "" && !nav.Demo {
+					<div class="border-b border-warn/30 bg-warn/10 px-6 py-2 text-[13px] text-warn">{ nav.ClusterNote }</div>
+				}
+				<main class="w-full min-w-0 px-4 py-5 sm:px-6 lg:px-8 lg:py-6">
+					@nextCrumbs(nav)
+					{ children... }
+				</main>
+			</div>
+			@palette()
+			@confirmDialog()
+		</body>
+	</html>
+}
+
+templ brand() {
+	<a href="/" class="flex items-center gap-2 font-semibold tracking-tight">
+		<span class="grid size-7 place-items-center rounded-lg bg-gradient-to-br from-accent to-accent-2 text-on-accent shadow-sm">
+			<svg viewBox="0 0 24 24" class="size-4" fill="currentColor" aria-hidden="true"><path d="M5 4h3v7l6-7h4l-6.5 7.2L18 20h-4l-4.6-6.4L8 15v5H5z"></path></svg>
+		</span>
+		<span class="text-[15px]">krow</span>
+	</a>
+}
+
+// demoPill replaces the two-line demo banner: the same sentence, on hover, instead of on every screen.
+templ demoPill() {
+	<span class="inline-flex items-center gap-1.5 rounded-full bg-warn/12 px-2 py-0.5 text-[11px] font-medium text-warn ring-1 ring-inset ring-warn/25" title="Started with --demo: everything here is real except the cluster. Manifests are applied to an in-process fake Kubernetes — nothing schedules and nothing runs. Every run in the history was generated.">
+		<span class="size-1.5 rounded-full bg-warn"></span>
+		Demo data
+	</span>
+}
+
+templ nextNavGroup(label string) {
+	<div class="mt-4 first:mt-1">
+		if label != "" {
+			<div class="px-2 pb-1 text-[11px] font-medium uppercase tracking-wider text-ink-3">{ label }</div>
+		}
+		<div class="flex flex-col gap-0.5">
+			{ children... }
+		</div>
+	</div>
+}
+
+templ nextNavItem(href, label, ic string, active bool) {
+	if active {
+		<a href={ templ.SafeURL(href) } aria-current="page" class="flex items-center gap-2.5 rounded-lg bg-accent/10 px-2 py-1.5 text-[13.5px] font-medium text-accent">
+			@icon(ic, "size-[17px]")
+			{ label }
+			{ children... }
+		</a>
+	} else {
+		<a href={ templ.SafeURL(href) } class="flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-[13.5px] text-ink-2 hover:bg-sunken hover:text-ink">
+			@icon(ic, "size-[17px] text-ink-3")
+			{ label }
+			{ children... }
+		</a>
+	}
+}
+
+templ nextCrumbs(nav Nav) {
+	if s, ok := nav.Section(); ok && nav.Title != "" && nav.Title != s.Label {
+		<nav class="mb-3 flex items-center gap-1 text-[13px] text-ink-3" aria-label="Breadcrumb">
+			<a class="hover:text-ink" href={ templ.SafeURL(s.Href) }>{ s.Label }</a>
+			@icon("chevron", "size-3.5")
+			<span class="truncate text-ink-2" aria-current="page">{ nav.Title }</span>
+		</nav>
+	}
+}
+
+// pageHeader is a page's title row: title, a muted subtitle, and the actions at the right — which
+// wrap below the title on a phone rather than squeezing it.
+templ pageHeader(title, sub string) {
+	<div class="mb-6 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+		<div class="min-w-0">
+			<h1 class="text-[22px] font-semibold tracking-tight sm:text-2xl">{ title }</h1>
+			if sub != "" {
+				<p class="mt-1 text-[13.5px] text-ink-2">{ sub }</p>
+			}
+		</div>
+		<div class="flex flex-wrap items-center gap-2">
+			{ children... }
+		</div>
+	</div>
+}
+
+templ card(class string) {
+	<section class={ "rounded-xl border border-line bg-surface shadow-[0_1px_2px_rgb(0_0_0/0.04)]", class }>
+		{ children... }
+	</section>
+}
+
+templ cardHead(title, aside string) {
+	<header class="flex items-center justify-between gap-3 border-b border-line px-5 py-3.5">
+		<h2 class="text-[14px] font-semibold">{ title }</h2>
+		if aside != "" {
+			<span class="text-[12.5px] text-ink-3">{ aside }</span>
+		}
+		{ children... }
+	</header>
+}
+
+// Buttons. Three weights and one height: primary (one per screen), secondary, danger; btnIcon is the
+// square of the same height. The classes are in next.go so a link, a submit button and a menu entry
+// share them.
+templ btnPrimary(href, label, ic string) {
+	<a href={ templ.SafeURL(href) } class={ btnClass("primary") }>
+		if ic != "" {
+			@icon(ic, "size-4")
+		}
+		{ label }
+	</a>
+}
+
+templ btnSecondary(href, label, ic string) {
+	<a href={ templ.SafeURL(href) } class={ btnClass("secondary") }>
+		if ic != "" {
+			@icon(ic, "size-4 text-ink-2")
+		}
+		{ label }
+	</a>
+}
+
+templ btnIcon(href, label, ic string) {
+	<a href={ templ.SafeURL(href) } title={ label } aria-label={ label } class="grid size-9 place-items-center rounded-lg text-ink-2 hover:bg-sunken hover:text-ink">
+		@icon(ic, "size-4")
+	</a>
+}
+
+// btnPost is a button that POSTs: a form of its own with the session token, so confirm.js asks first
+// when the server says the action needs it.
+templ btnPost(nav Nav, action, label, ic, variant string) {
+	<form method="post" action={ templ.SafeURL(action) } class="contents">
+		@csrf(nav.CSRF)
+		<button type="submit" class={ btnClass(variant) }>
+			if ic != "" {
+				@icon(ic, "size-4")
+			}
+			{ label }
+		</button>
+	</form>
+}
+
+// pill is a status. The tone is one of ok, fail, warn, info, accent, muted.
+templ pill(text, t string) {
+	<span class={ "inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-0.5 text-[12px] font-medium ring-1 ring-inset", badgeClass(t) }>
+		<span class={ "size-1.5 rounded-full", dotClass(t) }></span>
+		{ text }
+	</span>
+}
+
+// pillTip is a pill whose detail is in its tooltip.
+templ pillTip(text, t, tip string) {
+	<span class={ "inline-flex cursor-help items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-0.5 text-[12px] font-medium ring-1 ring-inset", badgeClass(t) } title={ tip }>
+		<span class={ "size-1.5 rounded-full", dotClass(t) }></span>
+		{ text }
+	</span>
+}
+
+// tag is a quiet label: a runtime, a source, a cron.
+templ tag(text string) {
+	<span class="inline-flex items-center rounded-md bg-sunken px-1.5 py-0.5 font-mono text-[11.5px] text-ink-2 ring-1 ring-inset ring-line">{ text }</span>
+}
+
+// runtimeChip is the runtime's monogram, tinted with the catalog's colour (strict hex, validated by
+// the loader) instead of filled with it: a filled square made red-on-red unreadable for Ansible.
+templ runtimeChip(b Badge, label string) {
+	<span class="inline-flex items-center gap-1.5 text-[13px] text-ink-2">
+		if b.Set() {
+			<span class="grid size-5 place-items-center rounded-md text-[9.5px] font-bold" style={ templ.SafeCSS(chipStyle(b)) }>{ b.Text }</span>
+		}
+		{ label }
+	</span>
+}
+
+templ kv(label string) {
+	<div class="grid grid-cols-[minmax(110px,160px)_1fr] gap-3 py-2 text-[13.5px] max-sm:grid-cols-1 max-sm:gap-0.5">
+		<dt class="text-ink-3">{ label }</dt>
+		<dd class="min-w-0 break-words text-ink">{ children... }</dd>
+	</div>
+}
+
+templ emptyState(ic, title, body string) {
+	<div class="flex flex-col items-center px-6 py-12 text-center">
+		<span class="grid size-11 place-items-center rounded-full bg-sunken text-ink-3">
+			@icon(ic, "size-5")
+		</span>
+		<div class="mt-3 font-medium">{ title }</div>
+		if body != "" {
+			<p class="mt-1 max-w-sm text-[13px] text-ink-2">{ body }</p>
+		}
+		{ children... }
+	</div>
+}
+
+// tabs is the tab strip of a resource page. Links, not buttons: each tab is an address.
+type nextTab struct {
+	Key, Label, Href, Count string
+}
+
+templ tabs(items []nextTab, active string) {
+	<nav class="-mx-4 mb-6 flex gap-1 overflow-x-auto border-b border-line px-4 sm:mx-0 sm:px-0" aria-label="Tabs">
+		for _, t := range items {
+			if t.Key == active {
+				<a href={ templ.SafeURL(t.Href) } aria-current="page" class="relative -mb-px flex shrink-0 items-center gap-1.5 border-b-2 border-accent px-3 py-2.5 text-[13.5px] font-medium text-ink">
+					{ t.Label }
+					if t.Count != "" {
+						<span class="rounded-full bg-accent/10 px-1.5 text-[11px] text-accent">{ t.Count }</span>
+					}
+				</a>
+			} else {
+				<a href={ templ.SafeURL(t.Href) } class="-mb-px flex shrink-0 items-center gap-1.5 border-b-2 border-transparent px-3 py-2.5 text-[13.5px] text-ink-2 hover:text-ink">
+					{ t.Label }
+					if t.Count != "" {
+						<span class="rounded-full bg-sunken px-1.5 text-[11px] text-ink-3">{ t.Count }</span>
+					}
+				</a>
+			}
+		}
+	</nav>
+}
+
+// segmented is a small switch of links, such as the dashboard's time window.
+type segItem struct{ Label, Href string; Active bool }
+
+templ segmented(items []segItem) {
+	<div class="inline-flex rounded-lg border border-line bg-surface-2 p-0.5">
+		for _, it := range items {
+			if it.Active {
+				<a href={ templ.SafeURL(it.Href) } aria-current="page" class="rounded-md bg-surface px-3 py-1 text-[12.5px] font-medium text-ink shadow-sm ring-1 ring-line">{ it.Label }</a>
+			} else {
+				<a href={ templ.SafeURL(it.Href) } class="rounded-md px-3 py-1 text-[12.5px] text-ink-2 hover:text-ink">{ it.Label }</a>
+			}
+		}
+	</div>
+}
+
+// Table pieces. A table is one line per row: cells never wrap, a long value is cut with an ellipsis
+// and given whole in its tooltip, and the layout is fixed so the table fits the page instead of
+// scrolling sideways — the columns that matter least are hidden on narrower screens instead.
+// No overflow clipping on the wrapper: a row's ⋯ menu has to be able to open past its edge.
+templ tableWrap() {
+	<div class="rounded-xl border border-line bg-surface shadow-[0_1px_2px_rgb(0_0_0/0.04)]">
+		<table class="w-full table-fixed border-separate border-spacing-0 text-left text-[13.5px] [&_td]:border-b [&_td]:border-line [&_tbody_tr:last-child_td]:border-b-0 [&_th:first-child]:rounded-tl-xl [&_th:last-child]:rounded-tr-xl">
+			{ children... }
+		</table>
+	</div>
+}
+
+templ th(label, class string) {
+	<th class={ "truncate border-b border-line bg-surface-2 px-4 py-2.5 text-[11.5px] font-medium uppercase tracking-wider text-ink-3", class }>{ label }</th>
+}
+
+// statusHead heads the status column, which shrinks to a dot on a phone: the word would not fit.
+templ statusHead() {
+	<th class="w-10 border-b border-line bg-surface-2 px-4 py-2.5 text-[11.5px] font-medium uppercase tracking-wider text-ink-3 sm:w-32"><span class="max-sm:sr-only">Status</span></th>
+}
+
+// rowAttrs makes a row open its object on click (rowmenu.js) and shows that it does.
+func rowAttrs(href string) templ.Attributes {
+	return templ.Attributes{"data-href": href, "class": "group cursor-pointer hover:bg-surface-2"}
+}
+
+// cell is a one-line table cell: truncated, with the whole value as its tooltip.
+templ cell(value, class string) {
+	<td class={ "truncate px-4 py-2.5", class } title={ value }>{ value }</td>
+}
+
+// nameCell is an object's technical name in bold over a grey second line — its display name or its
+// description — one line each. The technical name is the title because it is what the object is
+// called everywhere else (kubectl, git, the URL); a display name reads like a sentence and was being
+// taken for the name. The title is the link, so the row still opens without JavaScript.
+templ nameCell(title, sub, href string) {
+	<td class="px-4 py-2">
+		<a href={ templ.SafeURL(href) } class="block truncate font-semibold text-ink hover:text-accent" title={ title }>{ title }</a>
+		if sub != "" && sub != title {
+			<span class="block truncate text-[12px] leading-5 text-ink-3" title={ sub }>{ sub }</span>
+		}
+		{ children... }
+	</td>
+}
+
+// rowMenu is the ⋯ at the end of a row. A <details>, so it opens without JavaScript; rowmenu.js
+// opens the same panel at the pointer on a right-click anywhere on the row.
+templ rowMenu(nav Nav, actions []rowAction) {
+	<td class="w-12 px-2 py-2 text-right">
+		if len(actions) > 0 {
+			<details data-rowmenu class="relative inline-block text-left">
+				<summary class="grid size-8 cursor-pointer list-none place-items-center rounded-md text-ink-3 hover:bg-sunken hover:text-ink [&::-webkit-details-marker]:hidden" aria-label="Actions" title="Actions">
+					@icon("more", "size-4")
+				</summary>
+				<div data-rowmenu-panel class="absolute right-0 z-40 mt-1 w-52 rounded-lg border border-line bg-surface py-1 shadow-lg" role="menu">
+					for _, a := range actions {
+						@menuItem(nav, a)
+					}
+				</div>
+			</details>
+		}
+	</td>
+}
+
+// notice is the message a mutation leaves behind (post-redirect-get): one line, coloured by kind.
+templ notice(text, kind string) {
+	if text != "" {
+		<div class={ "mb-4 flex items-center gap-2.5 rounded-xl border px-4 py-2.5 text-[13.5px]", noticeTone(kind) } role="status">
+			if kind == "error" {
+				@icon("alert", "size-4 shrink-0")
+			} else if kind == "ok" {
+				@icon("check", "size-4 shrink-0")
+			} else {
+				@icon("info", "size-4 shrink-0")
+			}
+			<span class="min-w-0">{ text }</span>
+		</div>
+	}
+}
+
+// menuItem is one entry of a ⋯ menu: a link, or a POST form with the session token so confirm.js and
+// the server's own confirmation apply to it as to the classic button. A Launch entry also carries the
+// attributes that open the launch dialog (launch.js); without script it is the plain link.
+templ menuItem(nav Nav, a rowAction) {
+	if a.Divider {
+		<div class="my-1 border-t border-line"></div>
+	}
+	if a.Dialog != "" {
+		<button type="button" role="menuitem" data-dialog-open={ a.Dialog } class={ menuItemClass(a.Danger) }>
+			@icon(a.Icon, "size-4")
+			{ a.Label }
+		</button>
+	} else if a.Post {
+		<form method="post" action={ templ.SafeURL(a.Href) }>
+			@csrf(nav.CSRF)
+			for _, f := range a.Fields {
+				<input type="hidden" name={ f[0] } value={ f[1] }/>
+			}
+			<button type="submit" role="menuitem" class={ menuItemClass(a.Danger) }>
+				@icon(a.Icon, "size-4")
+				{ a.Label }
+			</button>
+		</form>
+	} else {
+		<a href={ templ.SafeURL(a.Href) } role="menuitem" class={ menuItemClass(a.Danger) } { launchAttrs(a.Href, a.Launch)... }>
+			@icon(a.Icon, "size-4")
+			{ a.Label }
+		</a>
+	}
+}
+
+// palette is the ⌘K dialog; palette.js fills it. The item is a <template> so its classes are here,
+// where the Tailwind scanner reads them.
+templ palette() {
+	<dialog id="palette" class="mx-auto mt-[12vh] w-[min(36rem,calc(100vw-2rem))] rounded-xl border border-line bg-surface p-0 text-ink shadow-2xl backdrop:bg-black/40">
+		<div class="flex items-center gap-2 border-b border-line px-4">
+			@icon("search", "size-4 text-ink-3")
+			<input id="palette-q" type="text" autocomplete="off" spellcheck="false" placeholder="Go to, or search a template or a job" class="h-12 w-full bg-transparent text-[14px] placeholder:text-ink-3 focus:outline-none" aria-label="Search"/>
+		</div>
+		<ul id="palette-list" class="max-h-[50vh] overflow-y-auto p-2"></ul>
+		<template id="palette-item">
+			<li>
+				<a class="flex items-center gap-3 rounded-lg px-3 py-2 text-[13.5px] hover:bg-surface-2 aria-selected:bg-accent/10 aria-selected:text-accent">
+					<span data-label class="min-w-0 flex-1 truncate font-medium"></span>
+					<span data-kind class="text-[12px] text-ink-3"></span>
+				</a>
+			</li>
+		</template>
+	</dialog>
+}
+
+// confirmDialog is the question confirm.js asks before a POST that changes or removes something: the
+// question, the consequence in a tooltip, and the button. A <template>, so its classes are here where
+// the Tailwind scanner reads them; confirm.js clones it, fills the slots and drops the button it does
+// not use (a delete is red and asks for the name, a change is the primary colour).
+templ confirmDialog() {
+	<template id="confirm-dialog">
+		<dialog class="mx-auto mt-[18vh] w-[min(26rem,calc(100vw-2rem))] rounded-xl border border-line bg-surface p-5 text-ink shadow-2xl backdrop:bg-black/40">
+			<div class="flex items-start gap-2">
+				<h2 data-question class="min-w-0 flex-1 text-[15px] font-semibold"></h2>
+				<span data-consequence class="mt-0.5 cursor-help text-ink-3 hover:text-ink-2">
+					@icon("info", "size-4")
+				</span>
+			</div>
+			<label data-typed class="mt-4 grid gap-1.5">
+				<span class="text-[13px] text-ink-2">Type <span data-name class="font-mono font-medium text-ink"></span></span>
+				<input class={ invInputClass(false) + " font-mono" } type="text" autocomplete="off" spellcheck="false"/>
+			</label>
+			<div class="mt-5 flex justify-end gap-2">
+				<button type="button" data-cancel class={ btnClass("secondary") }>Cancel</button>
+				<button type="button" data-go="primary" class={ btnClass("primary") }></button>
+				<button type="button" data-go="danger" class={ btnClass("danger") }></button>
+			</div>
+		</dialog>
+	</template>
+}
+
+// formDialog is an edit dialog over a list: a title bar with a close button, and the form as children.
+// Opened by a ⋯ entry or a row carrying data-row-dialog (rowmenu.js); the form posts as any other.
+templ formDialog(id, title string) {
+	<dialog id={ id } class="mx-auto mt-[12vh] w-[min(30rem,calc(100vw-2rem))] rounded-xl border border-line bg-surface p-0 text-ink shadow-2xl backdrop:bg-black/40">
+		<div class="flex items-center gap-2 border-b border-line px-5 py-3">
+			<h2 class="min-w-0 flex-1 truncate text-[15px] font-semibold">{ title }</h2>
+			<button type="button" data-dialog-close class="grid size-8 place-items-center rounded-md text-ink-3 hover:bg-sunken hover:text-ink" aria-label="Close">
+				@icon("x", "size-4")
+			</button>
+		</div>
+		{ children... }
+	</dialog>
+}
+
+// dialogFooter is the Save bar at the bottom of a formDialog.
+templ dialogFooter(label string) {
+	<div class="sticky bottom-0 flex justify-end gap-2 border-t border-line bg-surface px-5 py-3">
+		<button type="button" data-dialog-close class={ btnClass("secondary") }>Cancel</button>
+		<button type="submit" class={ btnClass("primary") }>{ label }</button>
+	</div>
+}
+
+// csrf is the hidden field every unsafe form must contain. A component rather than a literal input,
+// so the field name is written once and TestEveryFormCarriesACSRFToken can find a form without it.
+templ csrf(token string) {
+	<input type="hidden" name="csrf_token" value={ token }/>
+}
+
+templ option(value, label string, selected bool) {
+	<option value={ value } selected?={ selected }>{ label }</option>
+}
+
+// sortFields carries the sort through a filter form, so narrowing the list does not reorder it.
+templ sortFields(t Table) {
+	<input type="hidden" name="sort" value={ t.Sort.Key }/>
+	<input type="hidden" name="order" value={ t.Order() }/>
+}

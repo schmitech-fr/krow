@@ -1,0 +1,257 @@
+package ui
+
+import "strconv"
+
+// The pipeline block: see pipeline.go. Element ids pipeline, pipeline-tiles and pipeline-log, and the
+// data-tile / data-close-log attributes, are what assets/pipeline.js looks for.
+
+// nextPipeline is the foldable block above the output. Not drawn for a run with a single step. The
+// lines a tile opens go to #pipeline-log, which the page puts with the output, not here.
+templ nextPipeline(p PipelineView) {
+	if p.Worth() {
+		<details id="pipeline" class="group/pl mb-4 rounded-xl border border-line bg-surface shadow-[0_1px_2px_rgb(0_0_0/0.04)]" open>
+			<summary class="flex cursor-pointer list-none items-center gap-3 px-4 py-2.5 [&::-webkit-details-marker]:hidden">
+				@icon("layers", "size-4 text-ink-3")
+				<span class="text-[13.5px] font-semibold">Pipeline</span>
+				@pipelineDots(p)
+				if n := p.TaskCount(); n > 0 {
+					<span class="text-[12px] tabular-nums text-ink-3">{ strconv.Itoa(n) } { plural(n, "task", "tasks") }</span>
+				}
+				<span class="ml-auto transition-transform group-open/pl:rotate-180">
+					@icon("chevdown", "size-4 text-ink-3")
+				</span>
+			</summary>
+			<div class="border-t border-line px-4 py-3">
+				@nextPipelineTiles(p)
+			</div>
+			<script src={ AssetURL("pipeline.js") } defer></script>
+		</details>
+	}
+}
+
+// pipelineDots is the run's progress in the block's title, one dot per step: what stays visible when
+// the block is folded. The poll refreshes it out of band.
+templ pipelineDots(p PipelineView) {
+	<span id="pipeline-dots" class="flex items-center gap-1" aria-hidden="true">
+		for _, t := range p.Steps {
+			<span class={ "size-2 rounded-full", tileDot(t.State) } title={ t.Label }></span>
+		}
+	</span>
+}
+
+// nextPipelineFragment is the poll's answer: the tiles, and the dots for the title.
+templ nextPipelineFragment(p PipelineView) {
+	@nextPipelineTiles(p)
+	@pipelineDots(p)
+}
+
+// nextPipelineTiles is the tiles alone: the live page's poll swaps this element, and only this one, so
+// the fold survives a refresh and pipeline.js puts the selection back. No trigger once the run is over.
+//
+// hx-disinherit, because htmx hands hx-select down to descendants: anything inside that made a request
+// of its own would inherit "#pipeline-tiles" and swap nothing.
+templ nextPipelineTiles(p PipelineView) {
+	if p.PollURL != "" {
+		<div id="pipeline-tiles" hx-get={ p.PollURL } hx-trigger="every 3s" hx-select="#pipeline-tiles" hx-select-oob="#pipeline-dots" hx-swap="outerHTML" hx-disinherit="*">
+			@pipelineGrid(p)
+		</div>
+	} else {
+		<div id="pipeline-tiles">
+			@pipelineGrid(p)
+		</div>
+	}
+}
+
+templ pipelineGrid(p PipelineView) {
+	// One column per tile and one per connector between them, in a row that scrolls sideways on a
+	// narrow screen rather than wrapping: a wrapped row would point its last arrow at nothing.
+	@pipelineRow(p.Steps)
+	if len(p.Stages) > 1 {
+		<div class="mt-2 flex gap-2">
+			@pipelineDrop()
+			<div class="min-w-0 flex-1">
+				@pipelineRow(stageHeads(p.Stages))
+			</div>
+		</div>
+	}
+	for _, st := range p.Stages {
+		if len(st.Tasks) + len(st.Skipped) > 0 {
+			<div data-stage-tasks={ st.Key } class={ "mt-2 [&[hidden]]:hidden", templ.KV("ml-8", len(p.Stages) > 1) } hidden?={ len(p.Stages) > 1 }>
+				@pipelineTaskList(st.Tasks)
+				if len(st.Skipped) > 0 {
+					<details class="group/sk mt-1.5">
+						<summary class="inline-flex cursor-pointer list-none items-center gap-1.5 rounded px-1.5 py-0.5 text-[12px] text-ink-3 hover:bg-surface-2 [&::-webkit-details-marker]:hidden">
+							@icon("skip", "size-3.5")
+							{ strconv.Itoa(len(st.Skipped)) } skipped
+							<span class="transition-transform group-open/sk:rotate-180">
+								@icon("chevdown", "size-3.5")
+							</span>
+						</summary>
+						<div class="mt-1.5">
+							@pipelineTaskList(st.Skipped)
+						</div>
+					</details>
+				}
+			</div>
+		}
+	}
+	if p.TasksCut {
+		<div class="mt-1 px-2 text-[12px] text-ink-3" title="Download the section for the rest">…</div>
+	}
+}
+
+// pipelineRow is a row of tiles joined by arrows.
+templ pipelineRow(tiles []PipelineTile) {
+	<ol class="grid grid-flow-col auto-cols-max items-center overflow-x-auto p-0.5 [scrollbar-width:thin]">
+		for i, t := range tiles {
+			if i > 0 {
+				<li aria-hidden="true">
+					@pipelineConnector(t.State)
+				</li>
+			}
+			<li>
+				@pipelineTile(t, false)
+			</li>
+		}
+	</ol>
+}
+
+// pipelineTaskList is a stage's tasks, one compact line each, in as many columns as fit.
+templ pipelineTaskList(tasks []PipelineTile) {
+	<ol class="grid grid-cols-[repeat(auto-fill,minmax(16rem,1fr))] gap-1 p-0.5">
+		for _, t := range tasks {
+			<li class="min-w-0">
+				@pipelineTile(t, true)
+			</li>
+		}
+	</ol>
+}
+
+// pipelineTile is one step, stage or task. A button when it has something to show; the same box without
+// the affordance when it has none, so a step that never ran cannot be mistaken for one that can be read.
+// pipeline.js reads the data attributes; there is no htmx on a tile.
+templ pipelineTile(t PipelineTile, small bool) {
+	if t.LogURL != "" || t.Filter != "" {
+		<button
+			type="button"
+			data-tile
+			data-key={ t.Key }
+			data-stage={ t.Stage }
+			data-filter={ t.Filter }
+			data-log={ t.LogURL }
+			aria-pressed="false"
+			title={ tileTitle(t) }
+			class={ tileBox(t.State, small), "cursor-pointer outline-none hover:border-line-strong hover:bg-surface-2 focus-visible:ring-2 focus-visible:ring-accent/40 aria-pressed:border-accent aria-pressed:bg-accent/10 aria-pressed:ring-1 aria-pressed:ring-accent" }
+		>
+			@pipelineTileBody(t, small)
+		</button>
+	} else {
+		<div title={ tileTitle(t) } class={ tileBox(t.State, small), "cursor-default" }>
+			@pipelineTileBody(t, small)
+		</div>
+	}
+}
+
+templ pipelineTileBody(t PipelineTile, small bool) {
+	@tileIcon(t.State, small)
+	if small {
+		<span class="min-w-0 flex-1 truncate text-[12.5px]">{ t.Label }</span>
+		<span class="flex shrink-0 gap-1">
+			for _, b := range t.Badges {
+				<span class={ "rounded px-1 text-[10.5px] tabular-nums", badgeTone(b.Tone) }>{ b.Label }</span>
+			}
+		</span>
+	} else {
+		<span class="min-w-0 flex-1">
+			<span class="block truncate text-[13px] font-medium">{ t.Label }</span>
+			if len(t.Badges) > 0 {
+				<span class="mt-0.5 flex gap-1 overflow-hidden">
+					for _, b := range t.Badges {
+						<span class={ "shrink-0 rounded px-1 text-[10.5px] tabular-nums", badgeTone(b.Tone) }>{ b.Label }</span>
+					}
+				</span>
+			} else if t.NoLogs {
+				<span class="block text-[11.5px] text-warn">no logs</span>
+			} else if t.Duration != "" {
+				<span class="block font-mono text-[11.5px] tabular-nums text-ink-3">{ t.Duration }</span>
+			} else {
+				<span class="block text-[11.5px] text-ink-3">{ t.State }</span>
+			}
+		</span>
+	}
+}
+
+templ tileIcon(state string, small bool) {
+	switch state {
+	case tileSucceeded, "ok":
+		<span class={ "grid shrink-0 place-items-center rounded-full bg-ok text-white", tileIconSize(small) }>
+			@icon("check", "size-3")
+		</span>
+	case "changed":
+		<span class={ "grid shrink-0 place-items-center rounded-full bg-warn text-white", tileIconSize(small) }>
+			@icon("check", "size-3")
+		</span>
+	case tileFailed, "unreachable":
+		<span class={ "grid shrink-0 place-items-center rounded-full bg-fail text-white", tileIconSize(small) }>
+			@icon("x", "size-3")
+		</span>
+	case tileRunning:
+		<span class={ "shrink-0 animate-spin rounded-full border-2 border-accent/25 border-t-accent", tileIconSize(small) }></span>
+	case tileSkipped:
+		<span class={ "grid shrink-0 place-items-center text-ink-3", tileIconSize(small) }>
+			@icon("skip", "size-full")
+		</span>
+	default:
+		<span class={ "shrink-0 rounded-full border-2 border-dashed border-line-strong", tileIconSize(small) }></span>
+	}
+}
+
+// pipelineConnector is the arrow between two steps, drawn in the colour of the step it leads to: grey
+// into a step that has not started, so the line itself shows how far the run got.
+templ pipelineConnector(next string) {
+	<svg class={ "h-4 w-7 shrink-0", connectorTone(next) } viewBox="0 0 28 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+		<path d="M2 8h22"></path>
+		<path d="m21 5 3 3-3 3"></path>
+	</svg>
+}
+
+// pipelineDrop is the elbow from the steps down into the main step's stages. A border, not an SVG: an
+// SVG keeps its intrinsic height in a flex row and stretched the row below the tiles.
+templ pipelineDrop() {
+	<div aria-hidden="true" class="mb-8 ml-3 w-3 shrink-0 rounded-bl-lg border-b border-l border-line-strong"></div>
+}
+
+// nextStepLog is a tile's lines, shown in place of the sections — drawn like one of them.
+templ nextStepLog(v StepLogView) {
+	<div class="mb-4 overflow-hidden rounded-xl bg-term shadow-sm ring-1 ring-black/10">
+		<div class="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-white/10 px-4 py-2 text-[12px] text-term-ink/60">
+			@icon("terminal", "size-3.5")
+			<span class="min-w-0 truncate font-medium text-term-ink/90" title={ v.Label }>{ v.Label }</span>
+			<span class="font-mono">{ v.Detail }</span>
+			if v.Clipped {
+				<span class="rounded bg-warn/15 px-1.5 py-px text-warn" title="Download the section for the whole of it">Last { v.Shown }</span>
+			}
+			<span class="ml-auto flex items-center gap-3">
+				@wrapToggle()
+				if v.RawURL != "" {
+					<a class="inline-flex items-center gap-1 hover:text-term-ink" href={ templ.SafeURL(v.RawURL) } download>
+						@icon("download", "size-3.5")
+						Download
+					</a>
+				}
+				<button type="button" data-close-log class="hover:text-term-ink" title="All output">
+					@icon("x", "size-3.5")
+				</button>
+			</span>
+		</div>
+		if v.Note != "" {
+			<div class="px-4 py-2.5 text-[13px] text-term-ink/70">{ v.Note }</div>
+		} else if v.HTML == "" {
+			<div class="px-4 py-2.5 text-[13px] text-term-ink/70">No output</div>
+		} else {
+			<div data-logs class="term-log max-h-[calc(100dvh-7rem)] overflow-auto px-4 py-3 font-mono text-[12.5px] leading-5 whitespace-pre-wrap text-term-ink [overflow-wrap:anywhere] [html[data-nowrap]_&]:whitespace-pre [html[data-nowrap]_&]:[overflow-wrap:normal]">
+				@templ.Raw(v.HTML)
+			</div>
+		}
+	</div>
+}

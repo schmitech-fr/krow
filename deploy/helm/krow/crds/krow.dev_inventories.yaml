@@ -1,0 +1,141 @@
+# The Inventory custom resource: the fleet a play runs against, declarable in git.
+#
+# It exists to close a gap this product opened. Until 2026-08-10 a Definition CR carried its host
+# list inline under `spec.inventory`, so one file in git said everything a job needed. Moving the
+# inventory into a library object was right — one fleet list, scanned and corrected in one place,
+# with the host keys that verify it sitting beside the hosts — but it left `spec.inventoryRef`
+# naming something only a screen could create, which is not a thing a GitOps installation can do.
+#
+# The failure that found it is worth knowing before editing this file. A structural schema *prunes*
+# what it does not declare, silently: an unchanged Definition CR carrying the old `spec.inventory`
+# block applied cleanly, reported `status.applied: true`, and left an Ansible job with no hosts at
+# all — which ansible reports as a success having touched nothing. Nothing in the cluster said a
+# word. That is the reason this CRD is a separate file installed beside the others rather than a
+# field added back to Definition.
+#
+# ## What is safe to put here, and why
+#
+# Both fields of the spec are readable by anyone who can read the resource, so neither may be
+# confidential — and neither is. A host list is configuration. A host key is **public by
+# construction**: every client is handed one on connect, which is exactly what `ssh-keyscan` does.
+# That is what allows this object to exist at all; the credential it replaces could never have been
+# a CR, because krow never stores or reads a secret value and a CR that carried one would break that
+# in the most visible possible way.
+#
+# ## Helm and this directory
+#
+# Files under `crds/` are installed on first install and **never upgraded** by `helm upgrade`. A
+# cluster that already has krow needs this applied by hand:
+#
+#     kubectl apply -f deploy/helm/krow/crds/krow.dev_inventories.yaml
+#
+# That is Helm's documented behaviour and not something the chart can work around. It is also why a
+# krow that cannot watch this resource logs and carries on rather than failing: an instance whose
+# inventories are all registered on the screen is a working instance.
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: inventories.krow.dev
+spec:
+  group: krow.dev
+  scope: Namespaced
+  names:
+    kind: Inventory
+    listKind: InventoryList
+    plural: inventories
+    singular: inventory
+    shortNames: [kinv]
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - name: Stored
+          type: boolean
+          jsonPath: .status.stored
+        - name: Message
+          type: string
+          jsonPath: .status.message
+        - name: Age
+          type: date
+          jsonPath: .metadata.creationTimestamp
+      schema:
+        openAPIV3Schema:
+          type: object
+          required: [spec]
+          properties:
+            spec:
+              type: object
+              # content or source, so neither is required on its own. Writing an older CR with content
+              # alone is unchanged.
+              x-kubernetes-validations:
+                - rule: has(self.content) || has(self.source)
+                  message: set content (the host list) or source (a file in a library repository)
+              properties:
+                displayName:
+                  type: string
+                  maxLength: 4096
+                  description: What the lists call it. The resource's own name is what a Definition references.
+                description:
+                  type: string
+                  maxLength: 4096
+
+                content:
+                  type: string
+                  description: >-
+                    The inventory file, as you would have written it: one host per line is already
+                    valid INI, groups in [brackets] work, and ansible_host= is honoured — it is what
+                    ssh connects to, so it is what a host key has to be keyed on. Mounted read-only
+                    at /krow/inventory/hosts and passed with -i. Naming this inventory from a
+                    Definition also opens SSH (22) to its resolved addresses in that job's
+                    NetworkPolicy, when policies are on; names are resolved at apply time, so the
+                    policy follows DNS. Numeric patterns like web[01:50] are refused rather than
+                    expanded — a policy that silently missed the generated hosts would present as
+                    those hosts timing out.
+
+                source:
+                  type: object
+                  required: [project, path]
+                  description: >-
+                    Take the hosts from a file in a library repository instead of `content`, as AWX's
+                    inventory source from a project. The repository's sync Job reads the file at the
+                    repository's revision (INI, or YAML for .yml/.yaml) and krow mounts what the last sync
+                    read; until a first sync a job using this inventory is refused at apply. Every sync
+                    that changes the file re-applies the jobs using it. `knownHosts` stays here.
+                  properties:
+                    project:
+                      type: string
+                      maxLength: 63
+                      description: The name of the Project (library repository) holding the file.
+                    path:
+                      type: string
+                      maxLength: 1024
+                      description: The inventory file, relative to the repository's root (inventory/hosts.ini).
+
+                knownHosts:
+                  type: string
+                  description: >-
+                    The host keys, in ssh-keyscan format, keyed on the addresses in `content`. Not a
+                    secret and deliberately declarable here: every client is handed a host key on
+                    connect, so there is nothing confidential to protect, and keeping it where krow
+                    can read it back is what lets a screen say which host nothing speaks for. An
+                    inventory with none is stored rather than refused — the next commit may fill it
+                    in — but a play with host key checking on fails against every host until it is
+                    filled, so `.status.message` says which hosts are uncovered.
+
+            status:
+              type: object
+              x-kubernetes-preserve-unknown-fields: true
+              properties:
+                stored:
+                  type: boolean
+                inventoryID:
+                  type: string
+                message:
+                  type: string
+                observedGeneration:
+                  type: integer
+                observedAt:
+                  type: string

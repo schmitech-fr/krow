@@ -1,0 +1,57 @@
+# Nothing chains this after wireguard-add-peer. krow has no DAG and will not grow one: a graph is state
+# on the critical path of a running job. Run the first, then this.
+apiVersion: krow.dev/v1alpha1
+kind: JobTemplate
+metadata:
+  name: wireguard-send-config-mail
+spec:
+  displayName: WireGuard, mail a peer its config
+  description: >-
+    Fetches /etc/wireguard/client/peer-NAME/NAME.conf from the endpoint and mails it, with the install
+    instructions, to the address given at launch. Run the add-peer job first: this one fails when the
+    .conf is missing.
+  notes: >-
+    The mail leaves from this pod, so where network policies are enforced the job also needs to reach
+    your SMTP relay: add its address under Also allow these CIDRs in the Advanced section.
+  runtime: ansible-2.21
+  entrypoint: playbooks/wg-email.yml
+  credentials: [machine-identity]
+  # The SMTP password. The playbook reads it with lookup('env', ...); krow forwards no value, it names a
+  # credential and the kubelet resolves the Secret behind it.
+  secrets:
+    - name: smtp-password
+      credentialType: generic
+      key: value
+      target: env
+      destination: SMTP_PASSWORD
+  requirements:
+    # community.general.mail
+    - community.general:==13.2.0
+  parameters:
+    - name: newwireguard
+      type: string
+      required: true
+      description: Peer name, the directory under /etc/wireguard/client to fetch from.
+    - name: recipient_email
+      type: string
+      required: true
+      description: Where the .conf and the instructions are sent.
+    # Defaulted and not required, because krow refuses both at once. A choice with a default is always
+    # supplied, which matters here: the playbook composes no body at all for a third value.
+    - name: simple_access
+      type: choice
+      options: ["no", "yes"]
+      default: "no"
+      description: yes sends the short mail, WireGuard install only. no sends the full one.
+  execution:
+    backoffLimit: 0
+    activeDeadlineSeconds: 900
+    ttlSecondsAfterFinished: 86400
+  resources:
+    cpuRequest: 100m
+    cpuLimit: 500m
+    memoryRequest: 256Mi
+    memoryLimit: 512Mi
+  network:
+    # 443 for the git clone and for ansible-galaxy.
+    egressMode: https

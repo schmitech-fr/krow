@@ -1,0 +1,48 @@
+name: New runtime
+description: Ask for a language or version in the runtime catalog.
+labels: ["runtime-catalog"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A runtime is **data, not code**: one YAML file in `catalog/`, no change to the
+        emitter. So this is a cheap request to make and a cheap one to satisfy — and you can
+        satisfy it yourself by copying the closest existing entry.
+
+  - type: input
+    id: image
+    attributes:
+      label: Image
+      description: "Repository and tag, e.g. docker.io/library/python:3.14-slim"
+    validations:
+      required: true
+
+  - type: input
+    id: command
+    attributes:
+      label: How is a single file executed?
+      description: "The exec-form command, e.g. python /krow/code/main.py — never a shell string."
+    validations:
+      required: true
+
+  - type: textarea
+    id: deps
+    attributes:
+      label: Package manager, if any
+      description: >
+        The install command, the target directory, and which image ships the manager — a
+        distroless runtime often needs its -dev variant for the install step, which is why
+        that is a separate field. Leave empty if the runtime has none; that is a normal and
+        supported case.
+    validations:
+      required: false
+
+  - type: textarea
+    id: writable
+    attributes:
+      label: Which directories does it need to write to?
+      description: >
+        Emitted pods have a read-only root filesystem, so anything the runtime writes needs
+        declaring and gets an emptyDir. Nearly everything needs /tmp.
+    validations:
+      required: false

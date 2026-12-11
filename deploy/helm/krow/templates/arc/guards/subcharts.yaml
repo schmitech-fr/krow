@@ -1,0 +1,102 @@
+{{/*
+Guards for the vendored ARC controller subchart. This file renders NO object — it only refuses.
+
+The two runner scale-set subcharts (arcRunnerSet, arcRunnerSetSecond) were removed in 2026-11: one
+copy-pasted values block per repository was the wrong shape. Install a scale set with GitHub's own
+gha-runner-scale-set chart into arc.namespace; krow observes it the same way. See docs/RUNNERS.md.
+
+It exists because the failures it catches are all of the same shape: the render succeeds, the
+install succeeds, and the thing you asked for is quietly not what you got. ARC's own charts refuse
+some of these too, one render at a time and in ARC's vocabulary; these name every missing value at
+once, in krow's, and say what each one is for.
+
+WHY THIS FILE SITS THREE DIRECTORIES DEEP. Helm renders templates deepest-path-first, so a
+subchart's own templates (krow/charts/<alias>/templates/x.yaml — four separators) run before an
+ordinary krow/templates/x.yaml (two). ARC's `required` and `fail` calls therefore won the race: a
+scale set with nothing configured answered "No gha-rs-controller deployment found using label
+(app.kubernetes.io/part-of=gha-rs-controller)", which is a message about a label for what is
+really four missing values. At krow/templates/arc/guards/ this file is four separators too, and
+the tie is broken in reverse alphabetical order — `templates` beats `charts`, so this runs first
+and gets to say all four at once. Moving it up a directory silently restores ARC's message; the
+guard still refuses, it just stops being the one you read.
+
+Everything is read through `default dict`. `arcController` was a new top-level key once, and
+`helm upgrade --reuse-values` reuses the *stored* values and merges in none of the new chart's
+defaults — so on the upgrade that first shipped it, `.Values.arcController.install` on nil would fail
+the entire render rather than only this file. See TestNewValuesSurviveReuseValues.
+*/}}
+
+{{/*
+The controller's ServiceAccount, computed the way its own chart computes it, so the guard below can
+print the two strings to paste rather than describe them. Mirrors
+gha-runner-scale-set-controller.fullname and .serviceAccountName in charts/.
+*/}}
+{{- define "krow.arcControllerServiceAccountName" -}}
+{{- $c := .Values.arcController | default dict -}}
+{{- $sa := $c.serviceAccount | default dict -}}
+{{- if $sa.name -}}
+{{- $sa.name -}}
+{{- else if $c.fullnameOverride -}}
+{{- $c.fullnameOverride | trunc 63 | trimSuffix "-" -}}
+{{- else if contains (default "gha-rs-controller" $c.nameOverride) .Release.Name -}}
+{{- .Release.Name | trunc 63 | trimSuffix "-" -}}
+{{- else -}}
+{{- printf "%s-%s" .Release.Name (default "gha-rs-controller" $c.nameOverride) | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "krow.arcControllerNamespace" -}}
+{{- $c := .Values.arcController | default dict -}}
+{{- $c.namespaceOverride | default .Release.Namespace -}}
+{{- end -}}
+
+{{/*
+THE --reuse-values TRAP, and it is the sharpest edge in this whole arrangement.
+
+A `condition:` in Chart.yaml only decides anything if the path it names EXISTS. Helm marks every
+dependency enabled before it evaluates conditions, so a condition pointing at a key that is not
+there has no effect at all and the subchart is installed. `enabled: false` in the dependency entry
+does not help — it is overwritten by the same pass; that was measured, not assumed.
+
+Which means: an install that predates this chart version, upgraded with `--reuse-values`, has no
+`arcController` in its stored values — and would install ARC's cluster-scoped controller WITHOUT
+ANYONE ASKING. It would land silently, and a second ARC controller in a cluster that already has one
+fights the first over the same CRDs.
+
+So an absent block is refused rather than defaulted. The fix is one flag, and the refusal carries it.
+
+THE SENTINEL IS `install` BEING A BOOL, and the obvious test does not work. Asking whether
+`.Values.arcController` is a map answers yes even when nobody wrote one: once a dependency is
+enabled, Helm coalesces that subchart's OWN values.yaml into the parent under the alias, so the key
+exists and is full of ARC's defaults. What ARC's defaults do not contain is `install` — that key is
+krow's, it exists only if krow's block is present, and a condition path that is not a bool is a
+condition Helm ignores. So the presence of a boolean `install` is exactly the question "did this
+render see krow's block", which is exactly the question that matters.
+*/}}
+{{- range $key := list "arcController" }}
+{{- if not (kindIs "bool" (index (index $.Values $key | default dict) "install")) }}
+{{- fail (printf "the `%s` values block is missing, which Helm reads as \"install this subchart\" rather than \"leave it off\": a `condition:` naming a path that does not exist has no effect, and every dependency starts enabled. This is what `helm upgrade --reuse-values` produces on the first upgrade to a chart version that added the block, because --reuse-values merges in none of the new chart's defaults. Add `--set %s.install=false` to keep ARC off, or supply a full block from values.yaml to turn it on deliberately." $key $key) }}
+{{- end }}
+{{- end }}
+
+{{- $controller := .Values.arcController | default dict }}
+{{- $a := .Values.arc | default dict }}
+
+
+{{/*
+The controller is a cluster singleton and this chart cannot tell whether another one is already
+running — a `lookup` would answer only during a live install and would answer wrongly under `helm
+template` and Argo CD, which is how a check becomes a lie. So this one is a value the operator sets
+and not a detection: if watchSingleNamespace is used at all it has to name the namespace the runners
+are actually in, or the controller reconciles nothing and logs a forbidden error on every pass —
+which reads as ARC being broken rather than as one string being wrong.
+*/}}
+{{- if $controller.install }}
+{{- $flags := $controller.flags | default dict }}
+{{- if $flags.watchSingleNamespace }}
+{{- $runners := include "krow.arcNamespace" . }}
+{{- if ne (toString $flags.watchSingleNamespace) $runners }}
+{{- fail (printf "arcController.flags.watchSingleNamespace=%q but the runners are in %q. That flag replaces the controller's ClusterRole with Roles in one namespace, so a controller watching anywhere else has no permission on the AutoscalingRunnerSet at all: it reconciles nothing and logs a forbidden error on every pass, which looks like ARC being broken rather than like one string being wrong. Set it to %s, or leave it empty for the cluster-wide ClusterRole that lets the controller sit beside krow and reconcile runners in %s." (toString $flags.watchSingleNamespace) $runners $runners $runners) }}
+{{- end }}
+{{- end }}
+{{- end }}

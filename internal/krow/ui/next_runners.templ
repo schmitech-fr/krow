@@ -1,0 +1,135 @@
+package ui
+
+import "fmt"
+
+// The Runner pods screen in the modern skin: ARC's runner pods as the archiving watcher caught them.
+// Same contract as the classic screen: a GET form posting source, window, scaleset and phase to
+// /executions, the #runner-panel swap target, and the #runner-rows body whose last row pages on
+// "intersect once".
+templ NextRunnersPage(nav Nav, v RunnersView) {
+	@NextLayout(nav) {
+		@pageHeader("Jobs", "") {
+			@segmented([]segItem{
+				{Label: "All runs", Href: "/executions"},
+				{Label: "Runner pods", Href: "/executions?source=" + activitySourceRunners, Active: true},
+			})
+		}
+		<div id="runner-panel">
+			@nextRecording(v.Recording)
+			<form
+				class="my-4 flex flex-wrap items-center gap-2"
+				method="get"
+				action="/executions"
+				hx-get="/executions"
+				hx-trigger="change"
+				hx-target="#runner-panel"
+				hx-select="#runner-panel"
+				hx-swap="outerHTML"
+				hx-push-url="true"
+			>
+				<input type="hidden" name="source" value={ activitySourceRunners }/>
+				<input type="hidden" name="window" value={ v.Window.Key }/>
+				@nextSelect("scaleset", "Scale set") {
+					@option("", "Any scale set", v.Filter.ScaleSet == "")
+					for _, o := range v.ScaleSetOptions {
+						@option(o.Value, o.Label, v.Filter.ScaleSet == o.Value)
+					}
+				}
+				@nextSelect("phase", "Outcome") {
+					@option("", "Any outcome", v.Filter.Phase == "")
+					@option("Succeeded", "Succeeded", v.Filter.Phase == "Succeeded")
+					@option("Failed", "Failed", v.Filter.Phase == "Failed")
+					@option("Unknown", "Unknown", v.Filter.Phase == "Unknown")
+				}
+				if v.Partial {
+					<span title={ fmt.Sprintf("More than %d runners ran in this window: the scale-set choices come from the most recent %d. The rows are complete.", runnerScanLimit, runnerScanLimit) }>
+						@pill("partial list", "warn")
+					</span>
+				}
+				<noscript>
+					<button class={ btnClass("secondary") } type="submit">Filter</button>
+				</noscript>
+				if v.Filtered {
+					<a class="inline-flex h-9 items-center gap-1.5 rounded-lg px-3 text-[13.5px] text-ink-2 hover:bg-sunken hover:text-ink" href={ templ.SafeURL(runnersHref(RunnerFilter{}, v.Window.Key)) }>
+						@icon("x", "size-4")
+						Clear
+					</a>
+				}
+				<span class="ml-auto">
+					@segmented(runnerWindows(v))
+				</span>
+			</form>
+			@tableWrap() {
+				<thead>
+					<tr>
+						@th("Run", "")
+						@statusHead()
+						@th("Started", "w-24 sm:w-28")
+						@th("Duration", "w-24 text-right max-sm:hidden")
+						@th("Pod", "w-64 max-lg:hidden")
+						@th("Output", "w-32 max-md:hidden")
+					</tr>
+				</thead>
+				<tbody id="runner-rows">
+					if len(v.Rows) == 0 {
+						<tr>
+							<td colspan="6">
+								if v.Filtered {
+									@emptyState("filter", "No runner matches this filter", "")
+								} else {
+									@emptyState("jobs", "No runner pod archived in "+v.Window.Label, "")
+								}
+							</td>
+						</tr>
+					}
+					@NextRunnerRows(v.Rows, v.NextCursor, v.Endpoint)
+				</tbody>
+			}
+		</div>
+	}
+}
+
+// NextRunnerRows is the body and the fragment appended on scroll.
+templ NextRunnerRows(rows []RunnerRow, nextCursor, endpoint string) {
+	for i, r := range rows {
+		if i == len(rows)-1 && nextCursor != "" {
+			<tr { rowAttrs(r.Href)... } hx-get={ withCursor(endpoint, nextCursor) } hx-trigger="intersect once" hx-swap="afterend">
+				@nextRunnerCells(r)
+			</tr>
+		} else {
+			<tr { rowAttrs(r.Href)... }>
+				@nextRunnerCells(r)
+			</tr>
+		}
+	}
+}
+
+templ nextRunnerCells(r RunnerRow) {
+	<td class="px-4 py-2">
+		if r.RunURL != "" {
+			<a class="block truncate font-semibold text-ink hover:text-accent" href={ templ.SafeURL(r.RunURL) } target="_blank" rel="noopener noreferrer" title={ r.RunName }>{ r.RunName }</a>
+		} else if r.RunName != "" {
+			<span class="block truncate font-semibold text-ink" title={ r.RunName }>{ r.RunName }</span>
+		} else {
+			<span class="block truncate text-ink-3" title="No repository is configured for this scale set">no repository linked</span>
+		}
+		<a class="block truncate font-mono text-[12px] text-ink-3 hover:text-accent" href={ templ.SafeURL(r.Href) }>
+			{ r.ScaleSet }
+			if r.Namespace != "" {
+				{ " · " + r.Namespace }
+			}
+		</a>
+	</td>
+	<td class="px-4 py-2.5">
+		<span class="max-sm:hidden">
+			@pill(r.Phase, tone(r.PhaseClass))
+		</span>
+		<span class={ "inline-block size-2.5 rounded-full sm:hidden", dotClass(tone(r.PhaseClass)) } title={ r.Phase }></span>
+	</td>
+	<td class="truncate px-4 py-2.5 text-ink-2" title={ r.StartedAbs }>{ r.Started }</td>
+	<td class="truncate px-4 py-2.5 text-right font-mono text-[12.5px] tabular-nums max-sm:hidden">{ r.Duration }</td>
+	<td class="truncate px-4 py-2.5 font-mono text-[12.5px] text-ink-2 max-lg:hidden" title={ r.Pod }>{ r.Pod }</td>
+	<td class="truncate px-4 py-2.5 max-md:hidden" title={ r.LogNote }>
+		@logState(r.LogState, r.LogClass)
+	</td>
+}

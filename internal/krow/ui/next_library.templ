@@ -1,0 +1,657 @@
+package ui
+
+import "fmt"
+
+// Repositories and Credentials in the modern skin. Same data, routes, field names and htmx
+// attributes as the classic screens (library.templ); only the markup differs. What the classic pages
+// said in paragraphs lives in tooltips here, except the states that must be readable without hovering
+// (an empty picker, a refusal, a credential the repository names that is gone).
+
+// nextGitopsPill is the mark of an object a custom resource declares; the detail is its tooltip.
+templ nextGitopsPill(detail string) {
+	<span class="mt-0.5 inline-block" title={ detail }>
+		@pill("GitOps", "muted")
+	</span>
+}
+
+// NextRepositoriesPage is the list of repositories.
+templ NextRepositoriesPage(nav Nav, v LibraryView) {
+	@NextLayout(nav) {
+		@pageHeader("Repositories", "") {
+			if nav.Can("author") {
+				@btnPrimary("/repositories/new", "Add a repository", "plus")
+			}
+		}
+		@notice(v.Notice, v.NoticeKind)
+		// Above the table: a repository that is missing is more urgent than the ones that are there, and
+		// a refused Project custom resource is never stored, so this panel is the only place it shows.
+		@nextRefused(v.Refused, "These were applied to the cluster and krow would not store them, so they are not repositories: there is nothing here to open or to author a job from. The usual cause is a credential the repository names that is not registered yet, or an ssh URL with no host key. Fix it and the next reconcile picks the repository up by itself; nothing needs re-applying.")
+		if v.UnassignedProjects > 0 {
+			<div title={ unassignedNote(v.UnassignedProjects, "repository") }>
+				@notice(fmt.Sprintf("%d without organisation", v.UnassignedProjects), "warn")
+			</div>
+		}
+		if len(v.Projects) == 0 {
+			@card("") {
+				@emptyState("git", "No repository", "")
+			}
+		} else {
+			@tableWrap() {
+				<thead>
+					<tr>
+						@nextSortHead(v.Table, "Name", "name", "w-40 sm:w-56")
+						@nextSortHead(v.Table, "Repository", "url", "")
+						@th("Revision", "w-32 max-lg:hidden")
+						@nextSortHead(v.Table, "Credential", "credential", "w-36 max-md:hidden")
+						<th class="w-12 border-b border-line bg-surface-2"><span class="sr-only">Actions</span></th>
+					</tr>
+				</thead>
+				<tbody>
+					for _, p := range v.Projects {
+						<tr { rowAttrs(repoURL(p))... }>
+							@nameCell(p.Name, firstNonEmpty(p.DisplayName, p.Description), repoURL(p)) {
+								if p.ManagedBy != "" {
+									@nextGitopsPill(gitopsTitle("Project", p.ManagedBy))
+								}
+							}
+							<td class="truncate px-4 py-2.5 font-mono text-[12.5px]" title={ repoURLTitle(p) }>
+								if p.Browse.Linked() {
+									// rel="noreferrer noopener": the referrer would tell the forge which krow instance
+									// is looking at which repository, and target=_blank without noopener hands the
+									// opened page a handle on this one. The scheme was checked by browseLink.
+									<a href={ templ.URL(p.Browse.Href) } target="_blank" rel="noreferrer noopener" class="hover:text-accent">{ p.Browse.Text }</a>
+								} else {
+									{ p.Browse.Text }
+								}
+							</td>
+							<td class="truncate px-4 py-2.5 font-mono text-[12.5px] text-ink-2 max-lg:hidden" title={ repoRevisionTitle(p) }>{ repoRevision(p) }</td>
+							<td class="truncate px-4 py-2.5 max-md:hidden">
+								if p.Credential == "" {
+									<span class="text-ink-3" title="No credential: the repository is cloned anonymously.">public</span>
+								} else {
+									<span class="font-mono text-[12.5px]" title={ p.Credential }>{ p.Credential }</span>
+									if p.CredentialMissing {
+										<span title="The credential this repository names is not in the library.">
+											@pill("missing", "fail")
+										</span>
+									}
+								}
+							</td>
+							@rowMenu(nav, repoActions(nav, p))
+						</tr>
+					}
+				</tbody>
+			}
+		}
+	}
+}
+
+// NextCredentialsPage is the list of credentials: pointers to Secrets krow wrote and can never read.
+templ NextCredentialsPage(nav Nav, v LibraryView) {
+	@NextLayout(nav) {
+		@pageHeader("Credentials", "") {
+			<span class="text-ink-3" title={ credDeleteHint }>
+				@icon("info", "size-4")
+			</span>
+			if nav.Can("author") {
+				@btnPrimary("/credentials/new", "Add a credential", "plus")
+			}
+		}
+		@notice(v.Notice, v.NoticeKind)
+		if v.UnassignedCredentials > 0 {
+			<div title={ unassignedNote(v.UnassignedCredentials, "credential") }>
+				@notice(fmt.Sprintf("%d without organisation", v.UnassignedCredentials), "warn")
+			</div>
+		}
+		// The library measured against the cluster. The three states stay three, and "could not check"
+		// is never rendered as clean: see LibraryView.DriftNotices.
+		for _, n := range v.DriftNotices() {
+			@notice(n.Text, driftKind(n))
+		}
+		if len(v.Credentials) == 0 {
+			@card("") {
+				@emptyState("key", "No credential", "")
+			}
+		} else {
+			@tableWrap() {
+				<thead>
+					<tr>
+						@nextSortHead(v.Table, "Name", "name", "w-40 sm:w-56")
+						@nextSortHead(v.Table, "Type", "type", "w-32 sm:w-36")
+						@th("Keys", "w-48 max-lg:hidden")
+						@th("Secret", "max-xl:hidden")
+						@nextSortHead(v.Table, "Used by", "used", "w-40 max-md:hidden")
+						<th class="w-12 border-b border-line bg-surface-2"><span class="sr-only">Actions</span></th>
+					</tr>
+				</thead>
+				<tbody>
+					for _, c := range v.Credentials {
+						<tr { credRowAttrs(nav, c)... }>
+							if nav.Can("author") {
+								@nameCell(c.Name, firstNonEmpty(c.DisplayName, c.Description), "/credentials/"+c.ID+"/edit") {
+									@nextCredBadges(c)
+								}
+							} else {
+								// A credential has no page but its form, so a reader gets no link.
+								<td class="px-4 py-2">
+									<span class="block truncate font-semibold text-ink" title={ c.Name }>{ c.Name }</span>
+									if s := firstNonEmpty(c.DisplayName, c.Description); s != "" && s != c.Name {
+										<span class="block truncate text-[12px] leading-5 text-ink-3" title={ s }>{ s }</span>
+									}
+									@nextCredBadges(c)
+								</td>
+							}
+							<td class="truncate px-4 py-2.5 font-mono text-[12.5px]" title={ c.TypeDescription }>{ c.Type }</td>
+							@cell(credKeys(c), "font-mono text-[12.5px] text-ink-2 max-lg:hidden")
+							@cell(c.SecretName, "font-mono text-[12.5px] text-ink-2 max-xl:hidden")
+							@cell(c.UsedByList(), "text-ink-2 max-md:hidden")
+							@rowMenu(nav, credActions(nav, c))
+						</tr>
+					}
+				</tbody>
+			}
+		}
+	}
+}
+
+// nextCredBadges are the row-level half of the drift report. SecretMissing is set only when the
+// comparison ran, so an instance that could not look shows no badge and the notice above the table
+// says why: an unchecked library must never read as a clean one.
+templ nextCredBadges(c CredentialRow) {
+	if c.SecretMissing {
+		<span class="mt-0.5 inline-block" title="The Secret this credential points at is not in the cluster.">
+			@pill("Secret gone", "fail")
+		</span>
+	}
+	if !c.Managed {
+		// A row written before krow required owning the Secret points at material krow cannot vouch for.
+		<span class="mt-0.5 inline-block" title="krow did not create this Secret, so it cannot vouch for what is in it.">
+			@pill("not created by krow", "warn")
+		</span>
+	}
+}
+
+// nextOwnerPicker is the organisation select, absent when no organisation exists (an empty required
+// select is a form nobody can submit). Required, unlike on a job: forgetting to assign a credential
+// makes it readable by everyone who can sign in.
+templ nextOwnerPicker(choices []OrganisationChoice, current, err string) {
+	if len(choices) > 0 {
+		@invField("Organisation", "Who may use this: members of the organisation you pick, plus any administrator. Required here, unlike on a job, because a credential left unassigned is readable by everyone who can sign in. An administrator can move it later.", err) {
+			<select class={ invInputClass(err != "") } name="organisation" required>
+				<option value="" selected?={ current == "" }>Choose one…</option>
+				for _, o := range choices {
+					@option(o.ID, o.Label, o.ID == current)
+				}
+			</select>
+		}
+	}
+}
+
+// nextText is a one-line text field.
+templ nextText(label, name, value, placeholder, hint, err string) {
+	@invField(label, hint, err) {
+		<input class={ invInputClass(err != "") } type="text" name={ name } value={ value } placeholder={ placeholder }/>
+	}
+}
+
+// nextGitCredPicker is the credential select of the repository forms. Only git credentials are
+// offered, and there is no field to type a Secret name into: a credential exists only if krow
+// created its Secret.
+templ nextGitCredPicker(v LibraryView) {
+	@invField("Credential", "Only git credentials are offered: a database password attached to a clone URL is a job that fails on its first run. Without one the repository must be readable anonymously. There is no field to type a Secret name into, because a credential exists only if krow created its Secret.", v.ProjectFormState.Err("credentialRef")) {
+		<select class={ invInputClass(v.ProjectFormState.Err("credentialRef") != "") } name="credentialRef">
+			@option("", "None — public repository", v.ProjectFormState.CredentialRef == "")
+			for _, c := range v.GitCredentials {
+				@option(c.Name, c.Label, c.Name == v.ProjectFormState.CredentialRef)
+			}
+		</select>
+		// The stored reference may name a credential no longer in the library; the select cannot show
+		// what it was not offered and would quietly snap to "None", one save away from turning a
+		// private repository into one krow clones anonymously. So it is said, inline.
+		if v.ProjectFormState.CredentialRef != "" && !v.GitCredentialOffered(v.ProjectFormState.CredentialRef) {
+			<span class="text-[12.5px] text-warn" title="Deleted, or owned by an organisation you cannot see. The select cannot offer it, so saving replaces it with whatever is selected.">
+				{ fmt.Sprintf("Names %q, which is not in the library", v.ProjectFormState.CredentialRef) }
+			</span>
+		}
+		// An empty picker is the reason it has one entry: a statement about what exists, not guidance.
+		if len(v.GitCredentials) == 0 {
+			<span class="text-[12.5px] text-ink-3">No git credential registered</span>
+		}
+	}
+}
+
+// NextNewProjectPage is the repository registration form.
+templ NextNewProjectPage(nav Nav, v LibraryView) {
+	@NextLayout(nav) {
+		@pageHeader("Add a repository", "") {
+			@btnSecondary("/repositories", "Back to repositories", "")
+		}
+		@notice(v.Notice, v.NoticeKind)
+		@card("") {
+			<form class="grid gap-5 p-5" method="post" action="/repositories">
+				@csrf(nav.CSRF)
+				@nextOwnerPicker(v.Organisations, v.ProjectFormState.Organisation, v.ProjectFormState.Err("organisation"))
+				<div class="grid gap-5 sm:grid-cols-2">
+					@nextText("Name", "name", v.ProjectFormState.Name, "data-pipelines", "Lowercase letters, digits and dashes: the name becomes part of Kubernetes object names, which have no uppercase.", v.ProjectFormState.Err("name"))
+					@nextGitCredPicker(v)
+				</div>
+				@nextProjectFields(v)
+				<div class="flex items-center gap-2">
+					<button class={ btnClass("primary") } type="submit">Register repository</button>
+				</div>
+			</form>
+		}
+	}
+}
+
+// NextEditProjectPage is the same form over a registered repository. The name is fixed: every job
+// authored from it recorded it, and the ConfigMap krow mirrors the entry into is called after it.
+templ NextEditProjectPage(nav Nav, v LibraryView) {
+	@NextLayout(nav) {
+		@pageHeader(v.EditingProject.Name, nextSub(v.EditingProject.DisplayName, v.EditingProject.Name)) {
+			@btnSecondary(repoURL(v.EditingProject), "Back to the repository", "")
+		}
+		@notice(v.Notice, v.NoticeKind)
+		@card("") {
+			<form class="grid gap-5 p-5" method="post" action={ templ.SafeURL(repoURL(v.EditingProject)) }>
+				@csrf(nav.CSRF)
+				<dl class="divide-y divide-line rounded-lg border border-line px-4">
+					@kv("Name") {
+						<span class="font-mono text-[13px]" title="The name is fixed. Every job authored from this repository recorded it, and the ConfigMap krow mirrors the entry into is called after it, so renaming would empty the repository's list of jobs rather than move it. A repository that needs a different name is a new entry.">{ v.EditingProject.Name }</span>
+					}
+					@kv("Changes reach") {
+						<span title="Templates that follow this repository are re-applied on save. Pinned templates keep their commit.">following templates</span>
+					}
+				</dl>
+				if v.ProjectFormState.ReadOnly {
+					<div>
+						<span title={ v.ProjectFormState.ReadOnlyReason }>
+							if v.EditingProject.ManagedBy != "" {
+								@pill("GitOps", "muted")
+							} else {
+								@pill("Read-only", "muted")
+							}
+						</span>
+					</div>
+				}
+				@nextGitCredPicker(v)
+				@nextProjectFields(v)
+				// The slot for a failure that belongs to no field (a storage error): without it the form
+				// comes back looking as though it had simply refused to submit.
+				if e := v.ProjectFormState.Err("save"); e != "" {
+					<span class="text-[12.5px] text-fail">{ e }</span>
+				}
+				// No Save when something else owns the spec. The handler refuses either way; a form whose
+				// Save silently reverts ten minutes later is worse than one with no Save.
+				if !v.ProjectFormState.ReadOnly {
+					<div class="flex items-center gap-2">
+						<button class={ btnClass("primary") } type="submit">Save repository</button>
+					</div>
+				}
+			</form>
+		}
+	}
+}
+
+// nextProjectFields is the half of the repository form both pages share, so a field cannot exist on
+// the add form and be missing from the edit one.
+templ nextProjectFields(v LibraryView) {
+	@nextText("Clone URL", "url", v.ProjectFormState.URL, "https://github.com/acme/data-pipelines.git", "", v.ProjectFormState.Err("url"))
+	// Pin or follow: a radio group, because the two are peers rather than a default plus a modifier.
+	// The consequence of each is in its tooltip.
+	<fieldset class="grid gap-1.5">
+		<legend class="mb-1.5 flex items-center gap-1.5 text-[13px] font-medium">
+			What this repository follows
+			<span class="text-ink-3" title="Templates that follow this repository take it, and are re-applied when it changes.">
+				@icon("info", "size-3.5")
+			</span>
+		</legend>
+		<div class="flex flex-wrap gap-2">
+			<label class="inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg border border-line bg-surface px-3 text-[13.5px]" title="Pinned. Every run of a job authored from here executes the same code, for ever.">
+				<input type="radio" name="defaultRefKind" value="commit" checked?={ !v.ProjectFormState.FollowsBranch }/>
+				A commit
+			</label>
+			<label class="inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg border border-line bg-surface px-3 text-[13.5px]" title="Resolved on every run. Jobs pick up what has been pushed since, and the archive records the commit each run really used.">
+				<input type="radio" name="defaultRefKind" value="branch" checked?={ v.ProjectFormState.FollowsBranch }/>
+				A branch
+			</label>
+		</div>
+	</fieldset>
+	<div class="grid gap-5 sm:grid-cols-2">
+		@nextText("Default revision", "defaultRevision", v.ProjectFormState.Revision, "main", "The commit or the branch, per the choice above. Left empty, every job authored from this repository has its revision typed by hand.", v.ProjectFormState.Err("defaultRevision"))
+		@nextText("Default entrypoint", "defaultEntrypoint", v.ProjectFormState.Entrypoint, "run.py", "", v.ProjectFormState.Err("defaultEntrypoint"))
+	</div>
+	@nextText("Default path", "defaultPath", v.ProjectFormState.Path, "etl/customers", "Subdirectory to work in. Optional.", v.ProjectFormState.Err("defaultPath"))
+	<div class="grid gap-5 sm:grid-cols-2">
+		@nextText("Display name", "displayName", v.ProjectFormState.DisplayName, v.ProjectFormState.Name, "What the lists call it. Left empty, they use the repository's name.", v.ProjectFormState.Err("displayName"))
+		@nextText("Description", "description", v.ProjectFormState.Description, "optional", "", v.ProjectFormState.Err("description"))
+	</div>
+	@NextForgeHostKeys(v.ProjectFormState)
+}
+
+// NextForgeHostKeys is the host key box for an ssh clone plus the control that fills it in, and its
+// own htmx swap target: a scan replaces this block with the same block, textarea filled. Nothing is
+// stored until the form itself is submitted. Rendered only for a URL cloned over ssh: an https clone
+// is verified by TLS, so a host key box there would be a required-looking field that means nothing.
+templ NextForgeHostKeys(f ProjectForm) {
+	<div id="forge-host-keys" class="grid gap-3">
+		if f.NeedsHostKey() {
+			if f.CanScan {
+				<div class="flex items-center gap-2">
+					<span class="text-[13px] font-medium" title="Fetches the forge's host key, exactly as ssh-keyscan would, and shows the fingerprint for you to check before saving. It takes no host of its own: the target is read from the clone URL above.">Host key</span>
+					// type=button, or a bare button inside this form submits it and registers the repository
+					// before anybody has looked at a fingerprint. csrf_token is in hx-params deliberately:
+					// without it Guard answers 403 and the button is inert on every install that
+					// authenticates. Shortening the list is a bug, not a tidy-up.
+					<button
+						type="button"
+						class={ btnClass("secondary") }
+						hx-post="/repositories/keyscan"
+						hx-target="#forge-host-keys"
+						hx-swap="outerHTML"
+						hx-params="url,knownHosts,csrf_token"
+						hx-disabled-elt="this"
+					>
+						@icon("search", "size-4 text-ink-2")
+						Scan host key
+					</button>
+				</div>
+			}
+			<label class="grid gap-1.5">
+				<span class="flex items-center gap-1.5 text-[13px] font-medium">
+					known_hosts
+					<span class="text-ink-3" title={ "The forge's host key, as ssh-keyscan prints it. Required for a clone over ssh: the clone runs with StrictHostKeyChecking=yes, so without one every clone fails. Not a secret: a host key is public by construction, so krow keeps it in a ConfigMap. " + hostKeyNote(f) }>
+						@icon("info", "size-3.5")
+					</span>
+				</span>
+				<textarea class={ invAreaClass(f.Err("knownHosts") != "") } id="knownHosts" name="knownHosts" rows="3" spellcheck="false">{ f.KnownHosts }</textarea>
+				if e := f.Err("knownHosts"); e != "" {
+					<span class="text-[12.5px] text-fail">{ e }</span>
+				}
+			</label>
+		}
+	</div>
+}
+
+// NextNewCredentialPage is the credential registration form.
+templ NextNewCredentialPage(nav Nav, v LibraryView) {
+	@NextLayout(nav) {
+		@pageHeader("Add a credential", "") {
+			@btnSecondary("/credentials", "Back to credentials", "")
+		}
+		@notice(v.Notice, v.NoticeKind)
+		@notice(v.SecretNotice, "warn")
+		if v.CanCreateSecrets {
+			@card("") {
+				<form class="grid gap-5 p-5" method="post" action="/credentials">
+					@csrf(nav.CSRF)
+					@nextOwnerPicker(v.Organisations, v.Form.Organisation, v.Form.Err("organisation"))
+					<div class="grid gap-5 sm:grid-cols-2">
+						@nextText("Name", "name", v.Form.Name, "git-data-pipelines", "", v.Form.Err("name"))
+						@invField("Type", "Chooses the Kubernetes Secret type, which makes the apiserver itself check the required keys are present, so a credential missing its key is refused at creation rather than at the first run. It also decides which pickers offer it: a repository can only use a git credential, a playbook a machine one.", v.Form.Err("type")) {
+							<select
+								class={ invInputClass(v.Form.Err("type") != "") }
+								name="type"
+								hx-get="/credentials/fields"
+								hx-target="#credential-fields"
+								hx-swap="innerHTML"
+								hx-trigger="change"
+							>
+								for _, ct := range v.CredentialTypes {
+									@option(string(ct), ct.Describe(), string(ct) == v.Form.Type)
+								}
+							</select>
+						}
+					</div>
+					<div class="grid gap-5 sm:grid-cols-2">
+						@nextText("Display name", "displayName", v.Form.DisplayName, v.Form.Name, "What the lists call it. Left empty, they use the name.", v.Form.Err("displayName"))
+						@nextText("Description", "description", v.Form.Description, "optional", "", v.Form.Err("description"))
+					</div>
+					<div id="credential-fields" class="grid gap-5">
+						@NextCredentialFields(v.FieldsFor)
+					</div>
+					if e := v.Form.Err("values"); e != "" {
+						<span class="text-[12.5px] text-fail">{ e }</span>
+					}
+					<div class="flex items-center gap-2">
+						<button class={ btnClass("primary") } type="submit">Add credential</button>
+					</div>
+				</form>
+			}
+		}
+	}
+}
+
+// NextEditCredentialPage rotates the material behind a credential and edits what it says about itself.
+// The name and the type are facts, not inputs: the Secret's name derives from the name, and the type
+// carries the key set and what the credential may be bound to, so either change is a new credential.
+// The form is not gated on CanCreateSecrets: rewriting text touches no cluster; only the values are.
+templ NextEditCredentialPage(nav Nav, v LibraryView) {
+	@NextLayout(nav) {
+		@pageHeader(v.Editing.Name, nextSub(v.Editing.DisplayName, v.Editing.Name)) {
+			@btnSecondary("/credentials", "Back to credentials", "")
+		}
+		@notice(v.Notice, v.NoticeKind)
+		@notice(v.SecretNotice, "warn")
+		if v.Editing.SecretMissing {
+			// The one short line the rule allows when something is missing; the rest is the tooltip.
+			<div class="mb-4 flex items-center gap-2.5 rounded-xl border border-fail/30 bg-fail/10 px-4 py-2.5 text-[13.5px] text-fail" title="This credential's Secret is no longer in the cluster, so no value is on record any more: the keys shown are what krow once wrote, not what exists. Every job that uses it will fail to start until it is written again — fill in every value and save.">
+				@icon("alert", "size-4 shrink-0")
+				<span>Secret gone from the cluster: write every value again</span>
+			</div>
+		}
+		@card("") {
+			<form class="grid gap-5 p-5" method="post" action={ templ.SafeURL("/credentials/" + v.Editing.ID) }>
+				@csrf(nav.CSRF)
+				<dl class="divide-y divide-line rounded-lg border border-line px-4">
+					@kv("Name") {
+						<span class="font-mono text-[13px]" title="The name and the type are fixed. The Secret's name derives from the name, so renaming would point this row at an object that does not exist while every job kept the old name; a type carries the key set and what the credential may be bound to. Either change is a new credential: add it, re-point the jobs, then delete this one.">{ v.Editing.Name }</span>
+					}
+					@kv("Type") {
+						<span class="font-mono text-[13px]">{ v.Editing.Type }</span>
+					}
+					@kv("Secret") {
+						<span class="font-mono text-[13px]">{ v.Editing.SecretName }</span>
+					}
+					@kv("Keys on record") {
+						<span class="font-mono text-[13px]">{ firstNonEmpty(v.Editing.Keys, "none") }</span>
+					}
+				</dl>
+				<div class="grid gap-5 sm:grid-cols-2">
+					@nextText("Display name", "displayName", v.Form.DisplayName, v.Editing.Name, "What the lists call it. Left empty, they use the credential's name.", v.Form.Err("displayName"))
+					@nextText("Description", "description", v.Form.Description, "optional", "", v.Form.Err("description"))
+				</div>
+				if v.CanCreateSecrets {
+					<div class="flex flex-wrap items-center gap-2 border-t border-line pt-5">
+						<h2 class="text-[14px] font-semibold" title="Dots mean krow has a value on record for that key. It is never shown and cannot be: krow does not read back what it wrote, so this is an indicator and not a prefilled field.">Replace the values</h2>
+						<span title="Leave every field blank to change only the text above. Fill in any of them and krow deletes the Secret and writes a new one under the same name: all of the values or none, never a merge, and a key left blank is a key this credential loses. The keys the type requires are refused before anything is deleted. The values it holds now are not recoverable from here once replaced: if this Secret is the only copy, Save is where the old material stops existing.">
+							@pill("all values or none", "warn")
+						</span>
+					</div>
+					<div id="credential-fields" class="grid gap-5">
+						@NextCredentialFields(v.FieldsFor)
+					</div>
+					if e := v.Form.Err("values"); e != "" {
+						<span class="text-[12.5px] text-fail">{ e }</span>
+					}
+				}
+				<div class="flex items-center gap-2">
+					<button class={ btnClass("primary") } type="submit">Save credential</button>
+				</div>
+			</form>
+		}
+	}
+}
+
+// NextCredentialFields is the value inputs one credential type asks for: swapped in by htmx when the
+// type picker changes and rendered server-side on first load, so the form works without script.
+// Every field derives from model.CredentialType.Fields(), which is also what the handler reads.
+//
+// No input is ever pre-filled or echoed back: a rejected submission means retyping, because putting a
+// value back would put it in the page, the browser's form cache and any proxy log. On the edit form
+// the placeholder says a value exists (dots) which indicates without echoing; see Mask.
+templ NextCredentialFields(v CredentialFieldsView) {
+	if len(v.Fields) == 0 {
+		@pill("no values", "muted")
+	}
+	for _, f := range v.Fields {
+		<label class="grid gap-1.5">
+			<span class="flex items-center gap-1.5 text-[13px] font-medium">
+				{ f.Label }
+				if f.Required {
+					<span class="text-fail" title="Required">*</span>
+				}
+				if f.Hint != "" {
+					<span class="text-ink-3" title={ f.Hint }>
+						@icon("info", "size-3.5")
+					</span>
+				}
+			</span>
+			if f.Multiline {
+				<textarea
+					class={ invAreaClass(false) }
+					name={ "value." + f.Key }
+					rows="4"
+					spellcheck="false"
+					autocomplete="off"
+					placeholder={ v.Mask(f.Key) }
+				></textarea>
+			} else if f.Plain {
+				// A username wants the browser's own suggestion.
+				<input
+					class={ invInputClass(false) + " font-mono" }
+					type="text"
+					name={ "value." + f.Key }
+					autocomplete="username"
+					autocapitalize="none"
+					spellcheck="false"
+					placeholder={ v.Mask(f.Key) }
+				/>
+			} else {
+				// Masked unless the field says otherwise, so a key added to the table without a thought is
+				// treated as confidential. "new-password" stops a password manager filling a stored
+				// password over a field meant to receive a new one.
+				<input
+					class={ invInputClass(false) + " font-mono" }
+					type="password"
+					name={ "value." + f.Key }
+					autocomplete="new-password"
+					spellcheck="false"
+					placeholder={ v.Mask(f.Key) }
+				/>
+			}
+			if s := v.State(f.Key); s != "" {
+				// A badge, the sentence in its tooltip: the state is what the eye needs, per field.
+				<span class="w-fit" title={ s }>
+					if v.Recorded[f.Key] {
+						@pill("on record", "ok")
+					} else {
+						@pill("not set", "muted")
+					}
+				</span>
+			}
+		</label>
+	}
+	<div class="flex flex-wrap items-center gap-2 text-[12.5px] text-ink-3">
+		<span title={ v.Projection + " " + credValuesHint }>
+			@pill("never stored by krow", "muted")
+		</span>
+	</div>
+}
+
+// NextProjectPage is a repository's detail: where it points, what last ran from it, and the templates
+// authored from it. The notes of the classic page are tooltips here.
+templ NextProjectPage(nav Nav, v ProjectDetailView) {
+	@NextLayout(nav) {
+		<div class="mb-4 flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+			<div class="min-w-0">
+				<div class="flex min-w-0 items-center gap-1">
+					<h1 class="truncate text-[22px] font-semibold tracking-tight sm:text-2xl" title={ v.Project.Name }>{ v.Project.Name }</h1>
+					@copyIcon(v.Project.Name)
+				</div>
+				if s := firstNonEmpty(nonSame(v.Project.DisplayName, v.Project.Name), v.Project.Description); s != "" {
+					<div class="mt-0.5 truncate text-[13.5px] text-ink-3" title={ s }>{ s }</div>
+				}
+			</div>
+			<div class="flex flex-wrap items-center gap-2">
+				if nav.Can("author") {
+					@btnPrimary("/repositories/"+v.Project.Name+"/run", "Run", "rocket")
+					@btnSecondary("/jobs/new?project="+v.Project.Name, "New template", "plus")
+					@btnPost(nav, "/repositories/"+v.Project.ID+"/sync", "Sync", "rotate", "secondary")
+					@btnSecondary("/repositories/"+v.Project.ID+"/edit", "Edit", "pencil")
+				}
+			</div>
+		</div>
+		@card("mb-4") {
+			<dl class="grid grid-cols-1 overflow-hidden rounded-xl sm:grid-cols-2 xl:grid-cols-4 [&>*]:border-b [&>*]:border-line">
+				<div class="min-w-0 bg-surface px-4 py-3 sm:col-span-2">
+					<dt class="text-[11.5px] uppercase tracking-wider text-ink-3">Clone URL</dt>
+					<dd class="mt-0.5 truncate font-mono text-[13px]" title={ firstNonEmpty(v.Project.Browse.Note, v.Project.URL) }>
+						if v.Project.Browse.Linked() {
+							<a class="text-accent hover:underline" href={ templ.URL(v.Project.Browse.Href) } target="_blank" rel="noreferrer noopener">{ v.Project.Browse.Text }</a>
+						} else {
+							{ dash(v.Project.Browse.Text) }
+						}
+					</dd>
+				</div>
+				if v.Project.FollowsBranch {
+					<span class="contents" title="Resolved afresh on every run">
+						@nextFact("Branch followed", firstNonEmpty(v.Project.Revision, "not set"), true)
+					</span>
+				} else {
+					<span class="contents" title="A starting point for the job form: a job still pins a commit">
+						@nextFact("Default revision", firstNonEmpty(v.Project.Revision, "not set"), true)
+					</span>
+				}
+				if v.LastRevision != "" {
+					<div class="min-w-0 bg-surface px-4 py-3">
+						<dt class="text-[11.5px] uppercase tracking-wider text-ink-3">Last commit run</dt>
+						<dd class="mt-0.5 truncate font-mono text-[13px]" title={ lastRevisionTitle(v) }>{ v.LastRevision }</dd>
+					</div>
+				}
+				<div class="min-w-0 bg-surface px-4 py-3">
+					<dt class="text-[11.5px] uppercase tracking-wider text-ink-3">Variables</dt>
+					<dd class="mt-0.5">
+						@syncBadge(v.Sync)
+					</dd>
+				</div>
+				@nextFact("Default entrypoint", firstNonEmpty(v.Project.Entrypoint, "not set"), true)
+				@nextFact("Default path", firstNonEmpty(v.Project.Path, "repository root"), true)
+				<div class="min-w-0 bg-surface px-4 py-3">
+					<dt class="text-[11.5px] uppercase tracking-wider text-ink-3">Credential</dt>
+					<dd class="mt-0.5 flex items-center gap-2 truncate font-mono text-[13px]">
+						if v.Project.Credential == "" {
+							<span class="text-ink-3" title="The repository must be readable without one">none</span>
+						} else {
+							{ v.Project.Credential }
+							if v.Project.CredentialMissing {
+								@pill("missing", "fail")
+							}
+						}
+					</dd>
+				</div>
+			</dl>
+		}
+		@card("") {
+			@cardHead("Templates from this repository", "") {
+				if len(v.Definitions) > 0 {
+					<span class="text-[12.5px] text-ink-3" title="Each follows this repository unless it pins a commit">{ fmt.Sprint(len(v.Definitions)) }</span>
+				}
+			}
+			if len(v.Definitions) == 0 {
+				@emptyState("jobs", "No template", "")
+			} else {
+				<ul class="divide-y divide-line">
+					for _, name := range v.Definitions {
+						<li>
+							<a class="flex items-center justify-between gap-3 px-5 py-2.5 font-semibold hover:bg-surface-2" href={ templ.SafeURL(jobURL(name)) }>
+								<span class="truncate">{ name }</span>
+								@icon("chevron", "size-4 shrink-0 text-ink-3")
+							</a>
+						</li>
+					}
+				</ul>
+			}
+		}
+	}
+}

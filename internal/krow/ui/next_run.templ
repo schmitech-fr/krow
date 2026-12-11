@@ -1,0 +1,416 @@
+package ui
+
+import "fmt"
+
+// A Job's page in the modern skin, running and archived. The element ids and data attributes below (live-status, live-output,
+// live-cancel, data-stream, data-reload) are what assets/live.js looks for: renaming one silently
+// stops the stream, so they are kept exactly as the classic page has them.
+
+// NextLivePage is a run in progress.
+templ NextLivePage(nav Nav, v LiveView) {
+	@NextLayout(nav) {
+		<div class="mb-6 flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+			<div class="min-w-0">
+				<div class="flex flex-wrap items-center gap-3">
+					<span class="inline-flex items-center gap-2 rounded-full bg-warn/10 px-3 py-1 text-[13px] font-semibold text-warn ring-1 ring-inset ring-warn/25">
+						<span class="relative flex size-2">
+							<span class="absolute inline-flex size-full animate-ping rounded-full bg-warn opacity-60"></span>
+							<span class="relative inline-flex size-2 rounded-full bg-warn"></span>
+						</span>
+						Running
+					</span>
+					<h1 class="min-w-0 truncate text-[22px] font-semibold tracking-tight sm:text-2xl">
+						<a class="hover:text-accent" href={ templ.SafeURL(jobURL(v.Name)) } title={ v.DisplayName }>{ v.Name }</a>
+					</h1>
+				</div>
+				<div class="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-ink-2">
+					@nextCopy(v.JobName)
+					<span class="text-ink-3">in</span>
+					<span class="font-mono text-ink-3">{ v.Namespace }</span>
+				</div>
+			</div>
+			<div class="flex flex-wrap items-center gap-2">
+				if v.CanCancel {
+					// A POST, as in the classic page: a GET that deletes a Job is one a prefetcher would fire.
+					<form method="post" action={ templ.SafeURL(cancelURL(v.Name, v.JobName)) } id="live-cancel">
+						@csrf(nav.CSRF)
+						<button type="submit" class="inline-flex h-9 items-center gap-2 rounded-lg border border-fail/30 bg-fail/10 px-3.5 text-[13.5px] font-medium text-fail hover:bg-fail/15">
+							@icon("stop", "size-4")
+							Stop
+						</button>
+					</form>
+				}
+			</div>
+		</div>
+		<div class="mb-4 grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-line bg-line sm:grid-cols-3">
+			<div class="bg-surface px-4 py-3">
+				<div class="text-[11.5px] uppercase tracking-wider text-ink-3">Status</div>
+				// live.js overwrites className on this element, so the styling lives on the parent.
+				<div class="mt-0.5 break-words text-[13.5px] font-medium [&>.bad]:text-fail"><span id="live-status" data-stream={ "/executions/" + pathEscape(v.JobName) + "/stream" } data-reload={ reloadFlag(v.Reloaded) }>connecting…</span></div>
+			</div>
+			<div class="bg-surface px-4 py-3">
+				<div class="text-[11.5px] uppercase tracking-wider text-ink-3">Kubernetes Job</div>
+				<div class="mt-0.5 truncate font-mono text-[13px]">{ v.Namespace }/{ v.JobName }</div>
+			</div>
+			<div class="col-span-2 bg-surface px-4 py-3 sm:col-span-1">
+				<div class="text-[11.5px] uppercase tracking-wider text-ink-3">Template</div>
+				<a class="mt-0.5 block truncate text-[13.5px] font-medium text-accent hover:underline" href={ templ.SafeURL(jobURL(v.Name)) }>{ v.DisplayName }</a>
+			</div>
+		</div>
+		@nextPipeline(v.Pipeline)
+		<div id="pipeline-log" class="scroll-mt-16"></div>
+		<div data-section="live" class="overflow-hidden rounded-xl bg-term shadow-sm ring-1 ring-black/10 [&[hidden]]:hidden">
+			<div class="flex items-center gap-2 border-b border-white/10 px-4 py-2 text-[12px] text-term-ink/60">
+				<span class="flex gap-1.5" aria-hidden="true"><span class="size-2.5 rounded-full bg-white/15"></span><span class="size-2.5 rounded-full bg-white/15"></span><span class="size-2.5 rounded-full bg-white/15"></span></span>
+				<span class="ml-2 font-mono">output</span>
+				<span class="ml-auto">
+					@wrapToggle()
+				</span>
+				<span class="inline-flex items-center gap-1.5 text-warn">
+					<span class="size-1.5 animate-pulse rounded-full bg-warn"></span>
+					following
+				</span>
+			</div>
+			// Scroll container is the <pre> itself: live.js reads scrollTop/scrollHeight on it to follow the tail.
+			<pre id="live-output" class="m-0 max-h-[60vh] min-h-48 overflow-auto px-4 py-3 font-mono text-[12.5px] leading-5 whitespace-pre-wrap text-term-ink [overflow-wrap:anywhere] [html[data-nowrap]_&]:whitespace-pre [html[data-nowrap]_&]:[overflow-wrap:normal]"><span class="text-term-ink/50">Waiting for output.</span></pre>
+		</div>
+	}
+}
+
+// NextExecutionPage is an archived run.
+templ NextExecutionPage(nav Nav, e ExecutionDetail) {
+	@NextLayout(nav) {
+		<div class="mb-6 flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+			<div class="min-w-0">
+				<div class="flex flex-wrap items-center gap-3">
+					@nextPhase(e.Row.Phase, e.Row.PhaseClass)
+					<h1 class="min-w-0 truncate text-[22px] font-semibold tracking-tight sm:text-2xl">
+						if e.SourceID != "" {
+							<a class="hover:text-accent" href={ templ.SafeURL(jobURL(e.SourceID)) }>{ e.SourceName }</a>
+						} else if e.RunName != "" && e.RunURL != "" {
+							<a class="hover:text-accent" href={ templ.SafeURL(e.RunURL) } target="_blank" rel="noopener noreferrer" title={ e.RunName }>{ e.RunName }</a>
+						} else if e.RunName != "" {
+							{ e.RunName }
+						} else {
+							{ e.SourceName }
+						}
+					</h1>
+				</div>
+				<div class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-ink-2">
+					if e.RunName != "" {
+						<span class="inline-flex items-center gap-1.5 font-mono text-ink-3" title="Runner scale set">
+							@icon("server", "size-3.5")
+							{ e.SourceName }
+						</span>
+					}
+					@nextCopy(e.Row.ID)
+					if len(e.Attempts) > 1 {
+						<span class="inline-flex items-center gap-1 text-ink-3">
+							Attempt
+							for _, a := range e.Attempts {
+								if a.Current {
+									<span class="grid size-5 place-items-center rounded-md bg-accent text-[11px] font-semibold text-on-accent" aria-current="page" title={ a.Phase }>{ a.Label }</span>
+								} else {
+									<a class="grid size-5 place-items-center rounded-md bg-sunken text-[11px] text-ink-2 ring-1 ring-inset ring-line hover:text-ink" href={ templ.SafeURL(a.Href) } title={ a.Phase }>{ a.Label }</a>
+								}
+							}
+						</span>
+					}
+				</div>
+			</div>
+			<div class="flex flex-wrap items-center gap-2">
+				if len(e.Sections) > 0 && e.Sections[0].RawURL != "" {
+					<a href={ templ.SafeURL(e.Sections[0].RawURL) } download class="inline-flex h-9 items-center gap-2 rounded-lg border border-line bg-surface px-3 text-[13.5px] font-medium hover:bg-surface-2">
+						@icon("download", "size-4 text-ink-2")
+						Download logs
+					</a>
+				}
+				// Straight to the launch form with this run's values, not to a launch: see the classic page.
+				if e.SourceID != "" && e.CanLaunch {
+					@btnPrimary(replayURL(e.SourceID, e.Row.ID), "Relaunch with these values", "rotate")
+				}
+			</div>
+		</div>
+		// The facts, as one strip: what a person asks first of a finished run.
+		<dl class="mb-4 grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-line bg-line sm:grid-cols-3 lg:grid-cols-4">
+			@nextFact("Started", e.Row.StartedAbs, true)
+			@nextFact("Duration", e.Row.Duration, true)
+			@nextFact("Trigger", e.Row.Trigger, false)
+			@nextFact("Launched by", e.Row.LaunchedBy, false)
+			@nextFact("Exit code", e.Row.ExitCode, true)
+			@nextFact("Revision", e.Revision, true)
+			@nextFact("Node", e.Node, true)
+			@nextFact("Image digest", shortDigest(e.Digest), true)
+		</dl>
+		@nextPipeline(e.Pipeline)
+		@nextHosts(e)
+		// The logs keep the full width, as on the live page this one replaces when the run ends; what
+		// used to sit beside them folds under them.
+		<div class="grid gap-4">
+			<div class="min-w-0">
+				if e.LogNote != "" {
+					// One line; the whole explanation is the tooltip.
+					<div class="mb-3 flex items-center gap-2.5 rounded-xl border border-warn/30 bg-warn/10 px-4 py-2.5 text-[13px]" title={ e.LogNote }>
+						@icon("info", "size-4 text-warn")
+						<span class="font-medium">No output</span>
+						<span class="min-w-0 truncate text-ink-3">{ e.LogNote }</span>
+					</div>
+				}
+				// A pipeline tile narrows the output: pipeline.js hides the other sections, or all of them for
+				// a stage's or a task's lines, which it puts here.
+				<div id="pipeline-log" class="scroll-mt-16"></div>
+				for _, s := range e.Sections {
+					<div data-section={ s.Container } class="mb-4 scroll-mt-16 overflow-hidden rounded-xl bg-term shadow-sm ring-1 ring-black/10 [&[hidden]]:hidden">
+						<div class="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-white/10 px-4 py-2 text-[12px] text-term-ink/60">
+							@icon("terminal", "size-3.5")
+							<span class="font-mono text-term-ink/90">{ s.Container }</span>
+							if s.IsInit {
+								<span class="rounded bg-white/10 px-1.5 py-px text-[10.5px] uppercase tracking-wider">init</span>
+							}
+							<span>{ fmt.Sprintf("%d lines · %s", s.Lines, s.Size) }</span>
+							<span class="ml-auto">
+								@wrapToggle()
+							</span>
+							if s.RawURL != "" {
+								<a class="inline-flex items-center gap-1 hover:text-term-ink" href={ templ.SafeURL(s.RawURL) } download>
+									@icon("download", "size-3.5")
+									Download
+								</a>
+							}
+						</div>
+						// Said before the output, not after: a log silently missing its first half reads as
+						// evidence that something did not happen.
+						if s.Clipped {
+							<div class="border-b border-white/10 bg-warn/10 px-4 py-1.5 text-[12.5px] text-warn" title="The tail, because that is where a failure ends up. Download the section for the whole of it.">
+								Last { s.Shown } of { s.Size }
+							</div>
+						}
+						// Long lines wrap by default (anywhere, so a 300-character token wraps too); the Wrap switch
+						// sets data-nowrap on <html> for one line per line and a horizontal scrollbar instead. The
+						// line numbers only show unwrapped: wrapped, a number no longer sits beside its line.
+						// At most a screen less the section's own header and a margin, so once pipeline.js has brought the
+						// section to the top its whole scroll box is on screen: the page never has to be scrolled to
+						// reach the end of the inner one. 70vh, before, ran off the bottom under the tiles.
+						<div class="max-h-[calc(100dvh-7rem)] overflow-auto">
+							<div class="flex w-full py-3 font-mono text-[12.5px] leading-5 [html[data-nowrap]_&]:w-max [html[data-nowrap]_&]:min-w-full">
+								<pre class="sticky left-0 m-0 hidden select-none bg-term px-3 text-right text-ink-3 [html[data-nowrap]_&]:block" aria-hidden="true">{ lineGutter(s.Body) }</pre>
+								<pre data-logs class="m-0 min-w-0 flex-1 px-4 whitespace-pre-wrap text-term-ink [overflow-wrap:anywhere] [html[data-nowrap]_&]:pl-2 [html[data-nowrap]_&]:whitespace-pre [html[data-nowrap]_&]:[overflow-wrap:normal]">{ s.Body }</pre>
+							</div>
+						</div>
+					</div>
+				}
+				if len(e.Sections) == 0 && e.LogNote == "" {
+					@card("") {
+						@emptyState("terminal", "No output", "")
+					}
+				}
+			</div>
+			<div class="grid min-w-0 items-start gap-4 md:grid-cols-2 xl:grid-cols-3">
+				if len(e.Parameters) > 0 {
+					@card("") {
+						@cardHead("Parameters used", "")
+						<dl class="divide-y divide-line px-5 py-1">
+							for _, kvp := range e.Parameters {
+								@kv(kvp.Key) {
+									<span class="font-mono text-[12.5px]">{ kvp.Value }</span>
+								}
+							}
+						</dl>
+					}
+				}
+				if len(e.Options) > 0 {
+					@card("") {
+						@cardHead("Runtime options", "")
+						<dl class="divide-y divide-line px-5 py-1">
+							for _, kvp := range e.Options {
+								@kv(kvp.Key) {
+									<span class="font-mono text-[12.5px]">{ kvp.Value }</span>
+								}
+							}
+						</dl>
+					}
+				}
+				if len(e.Dependencies) > 0 {
+					@card("") {
+						@cardHead("Dependencies installed", "")
+						<dl class="divide-y divide-line px-5 py-1">
+							for _, kvp := range e.Dependencies {
+								@kv(kvp.Key) {
+									<span class="font-mono text-[12.5px]">{ kvp.Value }</span>
+								}
+							}
+						</dl>
+					}
+				}
+				<details class="group rounded-xl border border-line bg-surface shadow-[0_1px_2px_rgb(0_0_0/0.04)]">
+					<summary class="flex cursor-pointer list-none items-center justify-between px-5 py-3.5 text-[14px] font-semibold [&::-webkit-details-marker]:hidden">
+						Archive details
+						<span class="transition-transform group-open:rotate-180">
+							@icon("chevdown", "size-4 text-ink-3")
+						</span>
+					</summary>
+					<dl class="divide-y divide-line border-t border-line px-5 py-1">
+						@kv("Logs") {
+							@pill(e.Row.LogState, tone(e.Row.LogClass))
+						}
+						@kv("Workload") {
+							<span class="font-mono text-[12.5px]">{ dash(e.Workload) }</span>
+						}
+						@kv("Kubernetes Job") {
+							<span class="font-mono text-[12.5px]">{ dash(e.Job) }</span>
+						}
+						@kv("Pod") {
+							<span class="font-mono text-[12.5px]">{ dash(e.Row.Pod) }</span>
+						}
+						if e.Scheduled != "" {
+							@kv("Scheduled for") {
+								<span class="font-mono text-[12.5px]">{ e.Scheduled }</span>
+							}
+						}
+						@kv("Requested image") {
+							<span class="break-all font-mono text-[12.5px]">{ dash(e.Image) }</span>
+						}
+						@kv("Digest pulled") {
+							<span class="break-all font-mono text-[12.5px]">{ dash(e.Digest) }</span>
+						}
+						@kv("Spec hash") {
+							<span class="break-all font-mono text-[12.5px]">{ dash(e.SpecHash) }</span>
+						}
+						@kv("Archive writes") {
+							<span class="font-mono text-[12.5px]">{ dash(e.Archived) }</span>
+						}
+						if e.Reason != "" {
+							@kv("Termination") {
+								<span class="font-mono text-[12.5px]">{ e.Reason } — { e.Message }</span>
+							}
+						}
+					</dl>
+				</details>
+			</div>
+		</div>
+	}
+}
+
+// nextPhase is the big status pill of a finished run.
+templ nextPhase(text, class string) {
+	<span class={ "inline-flex items-center gap-2 rounded-full px-3 py-1 text-[13px] font-semibold ring-1 ring-inset", badgeClass(tone(class)) }>
+		<span class={ "size-2 rounded-full", dotClass(tone(class)) }></span>
+		{ text }
+	</span>
+}
+
+// copyIcon is the copy control alone, beside a value already on screen (copy.js reads data-copy).
+templ copyIcon(value string) {
+	<button type="button" class="copybtn grid size-7 shrink-0 place-items-center rounded-md text-ink-3 hover:bg-sunken hover:text-ink" data-copy={ value } title="Copy" aria-label={ "Copy " + value }>
+		@icon("copy", "size-3.5")
+	</button>
+}
+
+// nextCopy is a mono value with the copy control copy.js expects (button.copybtn, text just before it).
+templ nextCopy(value string) {
+	<span class="inline-flex items-center gap-1.5">
+		<span class="break-all font-mono text-[13px] text-ink-2">{ value }</span>
+		<button type="button" class="copybtn grid size-6 place-items-center rounded-md text-ink-3 hover:bg-sunken hover:text-ink" data-copy={ value } title="Copy" aria-label={ "Copy " + value }>
+			@icon("copy", "size-3.5")
+		</button>
+	</span>
+}
+
+templ nextFact(label, value string, mono bool) {
+	<div class="min-w-0 bg-surface px-4 py-3">
+		<dt class="text-[11.5px] uppercase tracking-wider text-ink-3">{ label }</dt>
+		<dd class={ "mt-0.5 truncate text-[13.5px] font-medium", templ.KV("font-mono text-[13px]", mono) } title={ dash(value) }>{ dash(value) }</dd>
+	</div>
+}
+
+// nextHosts is the Ansible recap, above the log because for a large fleet it is the answer.
+templ nextHosts(e ExecutionDetail) {
+	if e.ExpectsHosts() && e.Hosts == nil {
+		// A play that printed no recap usually did not reach its end: a deadline fired or the process
+		// was killed. Said in the title, where the recap would have been.
+		<div class="mb-4 flex items-center gap-2.5 rounded-xl border border-warn/30 bg-warn/10 px-4 py-3 text-[13px]" title="This runtime printed no per-host summary. For a play it usually means the run did not reach its last task — a deadline fired, or the process was killed.">
+			@icon("alert", "size-4 text-warn")
+			<span class="font-medium">No play recap</span>
+			<span class="text-ink-3">the play did not reach its end</span>
+		</div>
+	}
+	if e.ExpectsHosts() && e.Hosts != nil && e.Hosts.Attention() {
+		// The hosts that did not converge, named, before the table. The run's own status above says
+		// Failed already; this says where, which is the question that status raises.
+		<div class="mb-4 flex items-center gap-2.5 rounded-xl border border-fail/30 bg-fail/10 px-4 py-3 text-[13px]" data-hosts-attention>
+			@icon("alert", "size-4 shrink-0 text-fail")
+			<div class="min-w-0">
+				if len(e.Hosts.UnreachableHosts) > 0 {
+					<div>
+						<span class="font-medium">{ hostsLabel(len(e.Hosts.UnreachableHosts)) } unreachable:</span>
+						<span class="font-mono break-all">{ hostNames(e.Hosts.UnreachableHosts) }</span>
+					</div>
+				}
+				if len(e.Hosts.FailedHosts) > 0 {
+					<div>
+						<span class="font-medium">{ hostsLabel(len(e.Hosts.FailedHosts)) } failed:</span>
+						<span class="font-mono break-all">{ hostNames(e.Hosts.FailedHosts) }</span>
+					</div>
+				}
+			</div>
+		</div>
+	}
+	if e.ExpectsHosts() && e.Hosts != nil {
+		<div class="mb-4">
+			@card("") {
+				@cardHead("Play recap", hostsAside(e.Hosts))
+				<div class="overflow-x-auto">
+					<table class="w-full text-left text-[13px]">
+						<thead>
+							<tr>
+								@th("Host", "")
+								@th("ok", "text-right")
+								@th("changed", "text-right")
+								@th("unreachable", "text-right")
+								@th("failed", "text-right")
+								if e.Hosts.HasSkipped {
+									@th("skipped", "text-right")
+								}
+								if e.Hosts.HasRescued {
+									@th("rescued", "text-right")
+								}
+								if e.Hosts.HasIgnored {
+									@th("ignored", "text-right")
+								}
+							</tr>
+						</thead>
+						<tbody class="divide-y divide-line">
+							for _, r := range e.Hosts.Rows {
+								<tr class={ hostRowClass(r.Outcome) } data-outcome={ r.Outcome }>
+									<td class={ "px-4 py-2 font-mono", hostNameClass(r.Outcome) }>{ r.Host }</td>
+									<td class={ "px-4 py-2 text-right tabular-nums", countClass(r.OK, "ok") }>{ fmt.Sprintf("%d", r.OK) }</td>
+									<td class={ "px-4 py-2 text-right tabular-nums", countClass(r.Changed, "warn") }>{ fmt.Sprintf("%d", r.Changed) }</td>
+									<td class={ "px-4 py-2 text-right tabular-nums", countClass(r.Unreachable, "fail") }>{ fmt.Sprintf("%d", r.Unreachable) }</td>
+									<td class={ "px-4 py-2 text-right tabular-nums", countClass(r.Failed, "fail") }>{ fmt.Sprintf("%d", r.Failed) }</td>
+									if e.Hosts.HasSkipped {
+										<td class="px-4 py-2 text-right tabular-nums text-ink-3">{ fmt.Sprintf("%d", r.Skipped) }</td>
+									}
+									if e.Hosts.HasRescued {
+										<td class="px-4 py-2 text-right tabular-nums text-ink-3">{ fmt.Sprintf("%d", r.Rescued) }</td>
+									}
+									if e.Hosts.HasIgnored {
+										<td class="px-4 py-2 text-right tabular-nums text-ink-3">{ fmt.Sprintf("%d", r.Ignored) }</td>
+									}
+								</tr>
+							}
+						</tbody>
+					</table>
+				</div>
+			}
+		</div>
+	}
+}
+
+// wrapToggle is the Wrap switch of an output pane (wrap.js). Hidden until the script runs, because
+// without it the switch would do nothing.
+templ wrapToggle() {
+	<label class="hidden cursor-pointer items-center gap-1.5 text-[12px] text-term-ink/70 select-none hover:text-term-ink [html[data-js]_&]:inline-flex">
+		<input type="checkbox" data-wrap-toggle checked class="size-3.5 accent-accent"/>
+		Wrap
+	</label>
+}

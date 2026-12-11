@@ -1,0 +1,91 @@
+# The library as Kubernetes objects: a repository and a fleet.
+#
+#   kubectl apply -f examples/library-crs.yaml
+#   kubectl get projects,inventories
+#
+# Needs the CRDs installed (deploy/helm/krow/crds/) and krow started with --crd. Both are optional
+# doors: an instance whose repositories and inventories were all registered through a screen needs
+# neither, and krow logs that it cannot watch the kind and carries on.
+#
+# Job templates are not here: since 2026-11-17 they are authored on the screen only.
+# ---------------------------------------------------------------------------
+apiVersion: krow.dev/v1alpha1
+kind: Project
+metadata:
+  # The name a Definition references as `code.git.projectRef`. It is also the name of the ConfigMap
+  # krow mirrors the entry into, and every job authored from this repository records it as their
+  # provenance — so it cannot be changed later.
+  name: fleet-playbooks
+  # krow's own namespace, not the jobs one. Declaring a repository means write access *here*.
+  namespace: krow
+spec:
+  displayName: Fleet playbooks
+  description: The Ansible playbooks the edge fleet is converged with.
+
+  # The clone URL. Checked by model.CheckCloneURL rather than by the schema, and the difference
+  # matters: a regular expression can say this looks like a URL, but it is the Go check that refuses
+  # `ext::sh -c …` — a transport helper that executes a command in the clone container — and refuses
+  # a URL carrying an embedded token. A refusal appears in `.status.message` naming the field.
+  url: ssh://git@github.com/example/fleet-playbooks.git
+
+  # Pin a commit, or follow a branch. This *pre-fills* the jobs authored from this repository and
+  # does nothing else: a definition carries its own copy, so changing this does not reach back into
+  # jobs already written.
+  defaultRefKind: branch
+  defaultRevision: main
+  defaultEntrypoint: site.yml
+
+  # The name of a credential in krow's library — a name, never a Secret. There is no field here for
+  # a Secret name and there never will be: a credential *is* a Secret krow created, whose name is
+  # derived from the credential's own, so a CR that could name one would be a CR that adopts
+  # material krow did not write. Leave it out entirely for a public repository over https.
+  credentialRef: git-fleet-playbooks
+
+  # The forge's host key, required for a clone over ssh and meaningless for https, which TLS
+  # verifies against the certificate instead. `ssh-keyscan github.com`.
+  #
+  # Not a secret and deliberately declarable here — every client is handed a host key on connect.
+  # The keying is what to get right: an entry is looked up by the host in `url` above, so
+  # `ssh-keyscan` output for a *different* forge is a file that is correct, complete, and read by
+  # nobody. The clone runs with StrictHostKeyChecking=yes, so a missing or misfiled key is not a
+  # warning — it is every clone failing.
+  knownHosts: |
+    github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleReplaceWithARealScan00
+
+---
+# The fleet, as its own object — which is what lets git declare it at all.
+#
+# Two files in one place: the host list, and the host keys that verify the machines in it. The second
+# is here rather than in a credential because a host key is **public by construction** — every client
+# is handed one on connect, which is precisely what `ssh-keyscan` collects. Nothing confidential can
+# go in this resource, which is why it can be a resource.
+#
+# The keying is the whole game. An entry is looked up by the string ssh *connects* to, so with
+# `edge-01 ansible_host=10.42.7.11` below the key must be filed under `10.42.7.11` — and
+# `ssh-keyscan edge-01`, the obvious command to run, produces one filed under `edge-01` that nothing
+# ever reads. Every fingerprint correct, every host failing. Use the Scan hosts button on the
+# Inventories screen, which takes its targets from this list and cannot get that wrong.
+apiVersion: krow.dev/v1alpha1
+kind: Inventory
+metadata:
+  name: edge-fleet
+  namespace: krow-system
+spec:
+  displayName: Edge fleet
+  description: The three edge nodes the fleet playbooks run against.
+
+  content: |
+    [edge]
+    edge-01 ansible_host=10.42.7.11
+    edge-02 ansible_host=10.42.7.12
+    edge-03 ansible_host=10.42.7.13
+
+  # `ssh-keyscan 10.42.7.11 10.42.7.12 10.42.7.13` — the addresses, not the aliases.
+  #
+  # An inventory with none is stored rather than refused, because the next commit may fill it in —
+  # but a play with host key checking on fails against every host until it is filled, so
+  # `.status.message` names the ones nothing speaks for.
+  knownHosts: |
+    10.42.7.11 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleReplaceWithARealScan01
+    10.42.7.12 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleReplaceWithARealScan02
+    10.42.7.13 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleReplaceWithARealScan03

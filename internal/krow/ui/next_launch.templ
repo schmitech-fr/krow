@@ -1,0 +1,151 @@
+package ui
+
+// NextLaunchPage is the launch prompt in the modern skin. It is a complete page, and it is also what
+// the launch dialog shows: the dialog fetches this page and keeps only #launch-form. Method, action,
+// hidden inputs and every field name are the classic form's, so POST /jobs/{name}/launch cannot tell
+// the skins apart, and a launch from the dialog and one from this page end the same way.
+templ NextLaunchPage(nav Nav, l LaunchView) {
+	@NextLayout(nav) {
+		<div class="mx-auto max-w-2xl overflow-hidden rounded-2xl border border-line bg-surface shadow-[0_4px_24px_rgb(0_0_0/0.06)]">
+			@launchForm(nav, l)
+		</div>
+	}
+}
+
+templ launchForm(nav Nav, l LaunchView) {
+	<form id="launch-form" method="post" action={ templ.SafeURL(jobURL(l.Name, "launch")) }>
+		@csrf(nav.CSRF)
+		// The marker that says this body came through the prompt. Without it a launch that skipped this
+		// screen is indistinguishable from one that cleared every field: see LaunchOptions.
+		<input type="hidden" name={ LaunchOptionsPrompted } value="1"/>
+		<header class="flex items-center gap-3 border-b border-line px-5 py-4">
+			<span class="grid size-10 shrink-0 place-items-center rounded-xl bg-accent/10 text-accent">
+				@icon("rocket", "size-5")
+			</span>
+			<div class="min-w-0">
+				<h1 class="truncate text-[17px] font-semibold tracking-tight" title={ l.Namespace + "/" + l.Name }>{ l.Name }</h1>
+				if l.DisplayName != l.Name {
+					<div class="truncate text-[12.5px] text-ink-3" title={ l.DisplayName }>{ l.DisplayName }</div>
+				}
+			</div>
+		</header>
+		<div class="space-y-5 px-5 py-5">
+			@notice(l.Notice, l.NoticeKind)
+			if len(l.Params) == 0 && len(l.Options) == 0 {
+				<div class="flex items-center gap-2 text-[13.5px] text-ink-3" title="This template asks for nothing at launch. It runs as saved.">
+					@icon("check", "size-4")
+					No inputs
+				</div>
+			}
+			if len(l.Params) > 0 {
+				<section class="space-y-4">
+					<h2 class="flex items-center gap-2 text-[13px] font-semibold uppercase tracking-wider text-ink-3" title="For this run only, recorded in the archive with it. Values land in a ConfigMap and an annotation on the Job, readable by anyone with access to the namespace: use a secret reference for anything that matters.">
+						Survey
+						@icon("info", "size-3.5")
+					</h2>
+					for _, p := range l.Params {
+						@nextParam(p)
+					}
+				</section>
+			}
+			if len(l.Options) > 0 {
+				<section class="space-y-4">
+					<h2 class="flex items-center gap-2 text-[13px] font-semibold uppercase tracking-wider text-ink-3" title="Runtime options for this run only. Not stored, and not part of the template's hash.">
+						Options
+						@icon("info", "size-3.5")
+					</h2>
+					for _, o := range l.Options {
+						@nextOption(o)
+					}
+				</section>
+			}
+		</div>
+		// Sticky so Launch stays in reach however long the survey is.
+		<footer class="sticky bottom-0 flex items-center justify-end gap-2 border-t border-line bg-surface px-5 py-3.5">
+			<a href={ templ.SafeURL(jobURL(l.Name)) } data-launch-close class={ btnClass("secondary") }>Cancel</a>
+			<button type="submit" class={ btnClass("primary") } title={ launchHint(l) }>
+				@icon("rocket", "size-4")
+				Launch
+			</button>
+		</footer>
+	</form>
+}
+
+templ nextFieldHead(label, typ string, required bool) {
+	<span class="mb-1.5 flex items-center gap-2 text-[13px] font-medium">
+		<span class="font-mono">{ label }</span>
+		if typ != "" {
+			@tag(typ)
+		}
+		if required {
+			@pill("required", "info")
+		}
+	</span>
+}
+
+// nextFieldNote is a validation error, always visible, or the field's own description on one line with
+// the whole text in its tooltip.
+templ nextFieldNote(err, hint string) {
+	if err != "" {
+		<span class="mt-1.5 flex items-start gap-1.5 text-[12.5px] text-fail">
+			@icon("alert", "mt-0.5 size-3.5")
+			{ err }
+		</span>
+	} else if hint != "" {
+		<span class="mt-1.5 block truncate text-[12.5px] text-ink-3" title={ hint }>{ hint }</span>
+	}
+}
+
+templ nextParam(p LaunchParam) {
+	<label class="block">
+		@nextFieldHead(p.Name, p.Type, p.Required)
+		if p.Type == "choice" {
+			<select name={ "p." + p.Name } class={ inputClass, templ.KV("border-fail", p.Error != "") }>
+				for _, opt := range p.Options {
+					@option(opt, opt, opt == p.Value)
+				}
+			</select>
+		} else if p.Type == "bool" {
+			<select name={ "p." + p.Name } class={ inputClass, templ.KV("border-fail", p.Error != "") }>
+				@option("true", "true", p.Value == "true")
+				@option("false", "false", p.Value != "true")
+			</select>
+		} else {
+			<input type="text" name={ "p." + p.Name } value={ p.Value } class={ inputClass, "font-mono", templ.KV("border-fail", p.Error != "") }/>
+		}
+		@nextFieldNote(p.Error, p.Description)
+	</label>
+}
+
+templ nextOption(o LaunchOption) {
+	if o.Type == "bool" {
+		// A switch built from the checkbox itself (peer), so the field is still o.<name>=1 when on and
+		// absent when off, exactly as the classic checkbox posts it.
+		<label class="flex cursor-pointer items-start justify-between gap-4">
+			<span class="min-w-0">
+				<span class="block text-[13.5px] font-medium">{ o.Label }</span>
+				@nextFieldNote(o.Error, o.Description)
+			</span>
+			<span class="relative mt-0.5 inline-flex shrink-0">
+				<input type="checkbox" name={ "o." + o.Name } value="1" checked?={ optionChecked(o.Value) } class="peer sr-only"/>
+				<span class="h-6 w-10 rounded-full bg-line-strong transition-colors peer-checked:bg-accent peer-focus-visible:ring-2 peer-focus-visible:ring-accent/40"></span>
+				<span class="absolute top-0.5 left-0.5 size-5 rounded-full bg-white shadow transition-transform peer-checked:translate-x-4"></span>
+			</span>
+		</label>
+	} else {
+		<label class="block">
+			<span class="mb-1.5 block text-[13.5px] font-medium">{ o.Label }</span>
+			if o.Type == "choice" {
+				<select name={ "o." + o.Name } class={ inputClass, templ.KV("border-fail", o.Error != "") }>
+					@option("", "— unset —", o.Value == "")
+					for _, choice := range o.Choices {
+						@option(choice, choice, choice == o.Value)
+					}
+				</select>
+			} else {
+				<input type="text" name={ "o." + o.Name } value={ o.Value } class={ inputClass, "font-mono", templ.KV("border-fail", o.Error != "") }/>
+			}
+			@nextFieldNote(o.Error, o.Description)
+		</label>
+	}
+}

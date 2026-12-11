@@ -1,0 +1,46 @@
+apiVersion: v2
+name: krow
+description: krow — compiles intent into Kubernetes manifests and archives what happened (single Go binary + SQLite, no database server, no scheduler, no queue)
+type: application
+version: 0.6.0
+appVersion: "v0.6.0"   # tracks the application image tag (default for image.tag)
+
+# The licence travels with the chart, because a chart is redistributed on its own: it is attached to
+# the GitHub release and may be pulled from an OCI registry without the repository beside it, and a
+# reader who has only the tarball has no other way to know what they may do with it.
+annotations:
+  artifacthub.io/license: Apache-2.0
+
+# GitHub's Actions Runner Controller's CONTROLLER, vendored as an unpacked subchart under charts/.
+#
+# UNPACKED AND NOT .tgz, deliberately: what a chart installs into your cluster should be readable
+# in the repository that ships it, and a tarball is a binary blob in a code review. The cost is
+# that `charts/` is several thousand lines nobody here wrote — its `tests/` directory
+# was removed on the way in, because they are ARC's own terratest harness and Go would otherwise
+# try to build them as packages of this module.
+#
+# ONE OTHER LOCAL EDIT, and it must be redone on every re-vendor: the trailing
+# `preserveUnknownFields: false` is deleted from each of the four CRDs. It is the default in
+# apiextensions.k8s.io/v1 and the apiserver does not store it, so a GitOps tool diffing its desired
+# manifest against the live object finds a field it wrote and cannot read back, and holds the
+# Application OutOfSync on four CRDs for ever over one line it can never make true. Deleting it
+# changes no behaviour. RUNNERS.md carries the full re-vendoring procedure.
+#
+# OFF BY DEFAULT AND GATED BY `condition:`. The default render must not move by a
+# line, which is what deploy/helm/krow/ci/rendered-default.yaml pins.
+#
+# `enabled: false` here would be decoration: Helm sets every dependency to enabled before it
+# evaluates conditions, so the switch that actually works is the `install: false` in values.yaml
+# that the `condition:` points at. Verified rather than assumed — see
+# TestTheSubchartsAreOffUntilTheyAreAskedFor.
+#
+# THE CONTROLLER ONLY. It is a cluster singleton reconciling cluster-scoped CRDs, so installing it
+# with the release that watches its runners is a convenience worth keeping. The runner scale sets
+# (gha-runner-scale-set) were vendored here too, one copy-pasted alias per repository, and were
+# removed in 2026-11: install each with GitHub's chart, `--namespace` set to arc.namespace — krow
+# observes them identically. RUNNERS.md has the commands.
+dependencies:
+  - name: gha-runner-scale-set-controller
+    version: "0.12.1"
+    alias: arcController
+    condition: arcController.install

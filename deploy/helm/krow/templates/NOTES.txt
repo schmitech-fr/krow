@@ -1,0 +1,150 @@
+krow {{ .Chart.AppVersion }} has been deployed to namespace {{ .Release.Namespace }}.
+
+  Workloads land in: {{ include "krow.jobsNamespace" . }}
+  Jobs run as:       {{ include "krow.jobServiceAccount" . }} (no Role, no token)
+{{- if (.Values.arc | default dict).enabled }}
+  ARC watched in:    {{ include "krow.arcNamespace" . }} (read-only: list/watch pods, get pods/log)
+{{- end }}
+{{- if .Values.ingress.enabled }}
+  URL:               https://{{ .Values.ingress.host }}   (class: {{ .Values.ingress.className }})
+{{- else }}
+  No Ingress. Reach it with:
+
+     kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "krow.fullname" . }} 8080:8080
+{{- end }}
+{{- if (.Values.arc | default dict).enabled }}
+
+{{- $controller := (.Values.arcController | default dict).install }}
+{{- if $controller }}
+ARC'S CONTROLLER IS PART OF THIS RELEASE
+----------------------------------------
+krow launches no runner and mints no registration token: it watches
+{{ include "krow.arcNamespace" . }} and archives the runs and logs ARC does not keep.
+The runner scale sets are not installed by this chart: install one
+gha-runner-scale-set release per runner set, each with
+--namespace {{ include "krow.arcNamespace" . }}, which is what krow watches.
+
+BEFORE THE NEXT ARC UPGRADE: helm installs a subchart's CRDs once and never
+upgrades them, so a version bump would run the new controller against the old
+schema. Apply them by hand first:
+
+   kubectl apply --server-side      -f deploy/helm/krow/charts/gha-runner-scale-set-controller/crds/
+{{- else }}
+ARC IS NOT INSTALLED BY THIS RELEASE
+------------------------------------
+krow launches no runner and mints no registration token. It watches
+{{ include "krow.arcNamespace" . }} and archives the runs and logs ARC does not keep.
+That is the default and a first-class arrangement: install ARC yourself, in this
+order, or set arcController.install to have this chart install the controller.
+
+   1. gha-runner-scale-set-controller — once per cluster, its own namespace.
+   2. one gha-runner-scale-set release per runner set, each installed with
+      --namespace {{ include "krow.arcNamespace" . }}, which is what krow watches.
+{{- end }}
+{{- if (.Values.arc.resourceQuota | default dict).enabled }}
+
+That namespace carries a ResourceQuota on limits.*, so the apiserver REFUSES any
+pod that declares no limits — and ARC's default runner spec declares none. Set
+template.spec.containers[0].resources.limits in the scale set's values, or jobs
+queue on GitHub with no pod ever appearing and the only explanation is an event
+on the AutoscalingRunnerSet.
+{{- end }}
+{{- end }}
+
+READ THIS FIRST
+---------------
+{{- if .Values.auth.enabled }}
+krow's own accounts and roles are ON. The first administrator is
+"{{ .Values.auth.bootstrapUsername }}", seeded from the Secret
+{{ .Values.auth.existingSecret | default (printf "%s-bootstrap" (include "krow.fullname" .)) }} (key
+KROW_BOOTSTRAP_ADMIN_PASSWORD) and flagged must-change-password — it reaches
+nothing until it has chosen a new one. That value is read only while the account
+table is empty, and ignored on every start after.
+
+Lost it? Create a Secret holding KROW_RESET_ADMIN_PASSWORD, point
+auth.resetPasswordSecret at it, sign in, choose a new password — then CLEAR the
+value. Left in place it re-applies on every start, which is a permanent way in
+for anyone who can read that Secret.
+{{- else if .Values.ingress.acknowledgeNoAuth }}
+krow has no authentication of its own, and you set
+ingress.acknowledgeNoAuth=true — this chart assumed it is enforced somewhere
+else (a VPN, a mesh, an authenticating proxy).
+{{- else if .Values.ingress.annotations }}
+krow has no authentication of its own. An authentication middleware is attached
+in front through ingress.annotations.
+{{- else }}
+krow has no authentication of its own. Set auth.enabled=true, or put an
+authenticating layer in front of it.
+{{- end }}
+
+Anyone who can reach the UI can create a Job that runs arbitrary code in
+{{ include "krow.jobsNamespace" . }}. Treat reaching this Service as equivalent to
+running code in the cluster.
+
+State of the write path
+-----------------------
+Manifest emission is NOT implemented yet. Definitions can be created, edited,
+validated and stored — and nothing is applied to this cluster. Saving a
+scheduled job does not install a CronJob, and Run now returns 503. The UI says
+so on every page; this note repeats it because a chart that deploys a product
+should not let you discover it in production.
+
+What works today: the archive, the definition store, the runtime catalog, the
+authoring form with validation, and the read-side UI.
+
+Verify
+------
+1. The pod is up and ready:
+
+     kubectl -n {{ .Release.Namespace }} rollout status deploy/{{ include "krow.fullname" . }}
+     kubectl -n {{ .Release.Namespace }} exec deploy/{{ include "krow.fullname" . }} -- true 2>/dev/null || true
+
+   Readiness (/readyz) turns 503 when the database, the schema, the runtime
+   catalog or the apiserver is unusable, and names which one:
+
+     kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "krow.fullname" . }} 8080:8080 &
+     curl -s localhost:8080/readyz
+
+2. The RBAC is what you expect. krow should be able to create a CronJob in
+   {{ include "krow.jobsNamespace" . }} and NOT be able to grant anything:
+
+     kubectl auth can-i create cronjobs -n {{ include "krow.jobsNamespace" . }} \
+       --as=system:serviceaccount:{{ .Release.Namespace }}:{{ include "krow.fullname" . }}      # yes
+     kubectl auth can-i create rolebindings -n {{ include "krow.jobsNamespace" . }} \
+       --as=system:serviceaccount:{{ .Release.Namespace }}:{{ include "krow.fullname" . }}      # no
+     kubectl auth can-i get secrets -n {{ include "krow.jobsNamespace" . }} \
+       --as=system:serviceaccount:{{ .Release.Namespace }}:{{ include "krow.fullname" . }}      # no
+
+3. The runtime catalog loaded:
+
+     curl -s localhost:8080/debug/info | jq .
+
+{{- if not .Values.catalog.runtimes }}
+   Runtimes come from the image at /etc/krow/catalog. Override with
+   catalog.runtimes, which REPLACES that directory rather than merging.
+{{- end }}
+
+{{- if not .Values.storage.className }}
+
+Storage
+-------
+storage.className is empty, so the archive lands on the cluster's default
+StorageClass. If that default is NFS-backed, SQLite will eventually corrupt:
+advisory locking is unreliable over NFS and WAL mode needs shared memory. Point
+it at a block class.
+{{- end }}
+
+What this chart deliberately does not deploy
+--------------------------------------------
+No Postgres, no Redis, no scheduler, no queue, no worker pool. Kubernetes
+already provides scheduled triggering, retries, timeouts, concurrency policy
+and cleanup, and every one of those must keep working while krow is down.
+
+Which is the test to apply to anything you are tempted to add here: if the
+product being switched off would break it, it belongs to Kubernetes.
+{{- if and .Values.crd .Values.crd.authoring }}
+
+WARNING: crd.authoring is set, and it no longer does anything. The screens stopped writing custom
+resources; objects published while it was on are read-only on the screens now — change them in git.
+Remove the value to silence this.
+{{- end }}

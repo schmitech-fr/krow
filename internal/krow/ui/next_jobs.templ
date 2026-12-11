@@ -1,0 +1,200 @@
+package ui
+
+// The Jobs list in the modern skin: every archived run, filtered by a GET form.
+//
+// The contract with the classic screen is kept exactly, because bookmarks, the paging fragment and
+// HTMX depend on it: the form posts name, phase, runtime, sort and order to /executions; the panel
+// is #activity-panel and swaps itself (hx-select), so the filter and the empty state never disagree;
+// the search box is #activity-name with hx-preserve, so a keystroke does not destroy the input it
+// was typed into; and the last row carries the "intersect once" trigger that appends the next page.
+templ NextActivityPage(nav Nav, v ActivityView) {
+	@NextLayout(nav) {
+		@pageHeader("Jobs", "") {
+			if v.ShowSources {
+				@segmented([]segItem{
+					{Label: "All runs", Href: "/executions", Active: true},
+					{Label: "Runner pods", Href: "/executions?source=" + activitySourceRunners},
+				})
+			}
+		}
+		@nextRunning(nav, "running", nav.Running)
+		<div id="activity-panel">
+			<form
+				class="mb-4 flex flex-wrap items-center gap-2"
+				method="get"
+				action="/executions"
+				hx-get="/executions"
+				hx-trigger="change, keyup changed delay:400ms from:input[name='name'], search from:input[name='name']"
+				hx-target="#activity-panel"
+				hx-select="#activity-panel"
+				hx-swap="outerHTML"
+				hx-push-url="true"
+			>
+				<label class="relative min-w-0 flex-1 basis-56">
+					<span class="sr-only">Template</span>
+					<span class="pointer-events-none absolute inset-y-0 left-3 grid place-items-center text-ink-3">
+						@icon("search", "size-4")
+					</span>
+					<input
+						id="activity-name"
+						hx-preserve="true"
+						class="h-9 w-full rounded-lg border border-line bg-surface pr-3 pl-9 text-[13.5px] placeholder:text-ink-3 focus:border-accent focus:ring-2 focus:ring-accent/20 focus:outline-none"
+						type="search"
+						name="name"
+						value={ v.Filter.Name }
+						placeholder="Template"
+						autocomplete="off"
+					/>
+				</label>
+				@nextSelect("phase", "Outcome") {
+					@option("", "Any outcome", v.Filter.Phase == "")
+					@option("Succeeded", "Succeeded", v.Filter.Phase == "Succeeded")
+					@option("Failed", "Failed", v.Filter.Phase == "Failed")
+					// Its own choice, never folded into Failed: a pod evicted before it reported is not a
+					// job that failed.
+					@option("Unknown", "Unknown", v.Filter.Phase == "Unknown")
+				}
+				@nextSelect("runtime", "Runtime") {
+					@option("", "Any runtime", v.Filter.Runtime == "")
+					for _, rt := range v.Runtimes {
+						@option(rt.Value, rt.Label, v.Filter.Runtime == rt.Value)
+					}
+					@option(customImageRuntime, "A pinned image", v.Filter.Runtime == customImageRuntime)
+				}
+				@sortFields(v.Table)
+				// Present exactly when it is not redundant: with htmx the filter applies on change.
+				<noscript>
+					<button class="h-9 rounded-lg border border-line bg-surface px-3 text-[13.5px] font-medium hover:bg-surface-2" type="submit">Filter</button>
+				</noscript>
+				if v.Filtered {
+					<a class="inline-flex h-9 items-center gap-1.5 rounded-lg px-3 text-[13.5px] text-ink-2 hover:bg-sunken hover:text-ink" href="/executions">
+						@icon("x", "size-4")
+						Clear
+					</a>
+				}
+			</form>
+				@tableWrap() {
+					<thead>
+						<tr>
+							@statusHead()
+							@th("Template", "")
+							@nextSortHead(v.Table, "Started", "started", "w-24 sm:w-28")
+							@nextSortHead(v.Table, "Duration", "duration", "w-24 text-right max-sm:hidden")
+							@th("Trigger", "w-32 max-md:hidden")
+							@th("Launched by", "w-40 max-lg:hidden")
+							@th("Exit", "w-16 text-right max-md:hidden")
+							@th("Logs", "w-32 max-xl:hidden")
+							<th class="w-12 border-b border-line bg-surface-2"><span class="sr-only">Actions</span></th>
+						</tr>
+					</thead>
+					<tbody id="activity-rows">
+						@NextExecutionRows(nav, v.Rows, v.NextCursor, v.Endpoint)
+						// The header stays when nothing matches, so the sort and the columns do not jump.
+						if len(v.Rows) == 0 {
+							<tr>
+								<td colspan="9">
+									if v.Filtered {
+										// "No runs" and "no runs matching" are different facts, and only one
+										// is about the cluster.
+										@emptyState("filter", "No run matches this filter", "")
+									} else {
+										@emptyState("jobs", "Nothing archived yet", "")
+									}
+								</td>
+							</tr>
+						}
+					</tbody>
+				}
+		</div>
+	}
+}
+
+// NextExecutionRows is the body and the fragment appended on scroll, as ExecutionRows is for the
+// classic table. The trigger rides on the last row; see ExecutionRows for why "intersect once".
+templ NextExecutionRows(nav Nav, rows []ExecutionRow, nextCursor, endpoint string) {
+	for i, r := range rows {
+		if i == len(rows)-1 && nextCursor != "" {
+			<tr { rowAttrs(r.Href)... } hx-get={ withCursor(endpoint, nextCursor) } hx-trigger="intersect once" hx-swap="afterend">
+				@nextExecutionCells(nav, r)
+			</tr>
+		} else {
+			<tr { rowAttrs(r.Href)... }>
+				@nextExecutionCells(nav, r)
+			</tr>
+		}
+	}
+}
+
+templ nextExecutionCells(nav Nav, r ExecutionRow) {
+	<td class="px-4 py-2.5">
+		<span class="max-sm:hidden">
+			@pill(r.Phase, tone(r.PhaseClass))
+		</span>
+		<span class={ "inline-block size-2.5 rounded-full sm:hidden", dotClass(tone(r.PhaseClass)) } title={ r.Phase }></span>
+	</td>
+	@nameCell(r.Definition, r.Pod, r.Href)
+	<td class="truncate px-4 py-2.5 text-ink-2" title={ r.StartedAbs }>{ r.Started }</td>
+	<td class="truncate px-4 py-2.5 text-right font-mono text-[12.5px] tabular-nums max-sm:hidden">{ r.Duration }</td>
+	<td class="truncate px-4 py-2.5 text-ink-2 max-md:hidden">
+		@triggerTag(r.Trigger)
+	</td>
+	<td class="truncate px-4 py-2.5 text-ink-2 max-lg:hidden" title={ r.LaunchedBy }>{ dash(r.LaunchedBy) }</td>
+	<td class="truncate px-4 py-2.5 text-right font-mono text-[12.5px] tabular-nums max-md:hidden">
+		if r.ExitCode != "" && r.ExitCode != "0" && r.ExitCode != "—" {
+			<span class="text-fail">{ r.ExitCode }</span>
+		} else {
+			<span class="text-ink-3">{ r.ExitCode }</span>
+		}
+	</td>
+	<td class="truncate px-4 py-2.5 max-xl:hidden">
+		@logState(r.LogState, r.LogClass)
+	</td>
+	@rowMenu(nav, executionActions(nav, r))
+}
+
+// triggerTag gives the trigger an icon: a clock for the schedule, a person for a launch, a bolt for
+// a webhook. The word stays, the icon is for the eye running down the column.
+templ triggerTag(t string) {
+	<span class="inline-flex items-center gap-1.5 whitespace-nowrap">
+		@icon(triggerIcon(t), "size-3.5 text-ink-3")
+		{ dash(t) }
+	</span>
+}
+
+// logState is quiet when the logs are simply stored, and coloured only when something was lost.
+templ logState(state, class string) {
+	if tone(class) == "ok" {
+		<span class="inline-flex items-center gap-1 whitespace-nowrap text-[12.5px] text-ink-3">
+			@icon("check", "size-3.5 text-ok")
+			{ state }
+		</span>
+	} else {
+		@pill(state, tone(class))
+	}
+}
+
+// nextSelect is a native select in the kit's look: the arrow is drawn over it, so the control keeps
+// the browser's keyboard and accessibility behaviour.
+templ nextSelect(name, label string) {
+	<label class="relative">
+		<span class="sr-only">{ label }</span>
+		<select name={ name } class="h-9 appearance-none rounded-lg border border-line bg-surface pr-8 pl-3 text-[13.5px] text-ink focus:border-accent focus:ring-2 focus:ring-accent/20 focus:outline-none">
+			{ children... }
+		</select>
+		<span class="pointer-events-none absolute inset-y-0 right-2.5 grid place-items-center text-ink-3">
+			@icon("chevdown", "size-4")
+		</span>
+	</label>
+}
+
+// nextSortHead is a column header that sorts its list: a link, so a sorted list is an address.
+templ nextSortHead(t Table, label, key, class string) {
+	<th class={ "border-b border-line bg-surface-2 px-4 py-2.5 text-[11.5px] font-medium uppercase tracking-wider text-ink-3", class } aria-sort={ t.Aria(key) }>
+		<a class="inline-flex items-center gap-1 hover:text-ink" href={ templ.SafeURL(t.Href(key)) }>
+			{ label }
+			if a := t.Arrow(key); a != "" {
+				<span class="text-accent" aria-hidden="true">{ a }</span>
+			}
+		</a>
+	</th>
+}

@@ -1,0 +1,30 @@
+# The execution archive: meta.db plus one zstd log shard file per day.
+#
+# ReadWriteOnce, which is why the Deployment is pinned to one replica with
+# strategy Recreate. Do not "fix" this with ReadWriteMany: SQLite over a network
+# filesystem is a corruption path — advisory locking is unreliable over NFS, and
+# WAL mode needs shared memory a network client cannot get.
+#
+# Retention deletes whole per-day shard files rather than running bulk DELETE,
+# so the volume does not need headroom for a VACUUM. Size it for the log volume
+# you keep, not for twice it.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "krow.fullname" . }}-data
+  labels:
+    {{- include "krow.labels" . | nindent 4 }}
+    app.kubernetes.io/component: krow
+  annotations:
+    # The archive is the one thing here that cannot be regenerated: it is the
+    # record of what ran. Definitions can be recreated from a form; execution
+    # history cannot be recreated from anything.
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: ["ReadWriteOnce"]
+  {{- with .Values.storage.className }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.storage.size }}

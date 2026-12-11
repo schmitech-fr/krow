@@ -1,0 +1,57 @@
+# Discovery, re-pull and prune on a schedule, which is what the playbook asks for in its own header.
+# Created suspended like every suggested schedule: saving a job must not start a fortnightly maintenance
+# run on a host nobody was watching.
+apiVersion: krow.dev/v1alpha1
+kind: JobTemplate
+metadata:
+  name: docker-maintenance
+spec:
+  displayName: Docker maintenance (re-pull and prune)
+  description: >-
+    Discovers every compose stack under compose_root, pulls and recreates them, then prunes containers,
+    networks, images and the builder cache. One broken stack does not stop the others. Reports disk usage
+    before and after.
+  runtime: ansible-2.21
+  entrypoint: playbooks/docker-maintenance.yml
+  credentials: [machine-identity]
+  requirements:
+    # docker_compose_v2 and docker_prune
+    - community.docker:==5.2.1
+    # The mail module the report play uses.
+    - community.general:==13.2.0
+  parameters:
+    - name: compose_root
+      type: string
+      default: /opt/docker
+      description: Parent directory holding the stacks. Discovery goes three levels deep.
+    - name: prune_all_images
+      type: bool
+      default: "false"
+      description: >-
+        true removes every unused image, false only the dangling ones. true reclaims far more and
+        re-pulls far more next time.
+    - name: prune_volumes
+      type: bool
+      default: "false"
+      description: >-
+        Removes orphaned volumes. Left false on purpose: a volume that looks detached because its stack
+        failed to come up is data loss.
+  schedule:
+    # 03:30 on the 1st and the 15th. Dates rather than an interval, so it does not drift across months.
+    cron: "30 3 1,15 * *"
+    # Two maintenance runs at once would fight over the same daemon.
+    concurrencyPolicy: Forbid
+    startingDeadlineSeconds: 900
+  execution:
+    # Re-running a partial maintenance from the top pulls everything again.
+    backoffLimit: 0
+    activeDeadlineSeconds: 3600
+    ttlSecondsAfterFinished: 86400
+  resources:
+    cpuRequest: 100m
+    cpuLimit: "1"
+    memoryRequest: 256Mi
+    memoryLimit: 1Gi
+  network:
+    # 443 for the git clone and ansible-galaxy. The image pulls happen on the host over SSH.
+    egressMode: https

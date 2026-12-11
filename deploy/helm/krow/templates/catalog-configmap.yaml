@@ -1,0 +1,25 @@
+{{- if .Values.catalog.runtimes }}
+# The runtime catalog as data. Adding a language or a version is a file here,
+# never a code change — the product neither builds nor hosts these images, it
+# holds metadata pointing at upstream ones by digest.
+#
+# Mounted at /etc/krow/catalog, which REPLACES the defaults baked into the image
+# rather than merging with them. That is how mounting over a directory works;
+# copy forward any entry from the repo's catalog/ that you still want.
+#
+# krow re-reads this directory periodically, so `helm upgrade` picks up a new
+# runtime without a restart. The pod rolls anyway (checksum annotation) to make
+# the change visible in the rollout rather than silent.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "krow.fullname" . }}-catalog
+  labels:
+    {{- include "krow.labels" . | nindent 4 }}
+    app.kubernetes.io/component: catalog
+data:
+  {{- range $name, $content := .Values.catalog.runtimes }}
+  {{ $name }}: |
+    {{- $content | nindent 4 }}
+  {{- end }}
+{{- end }}

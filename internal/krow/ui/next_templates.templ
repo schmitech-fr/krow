@@ -1,0 +1,214 @@
+package ui
+
+import (
+	"fmt"
+	"net/url"
+)
+
+// The Templates list in the modern skin.
+//
+// The contract with the classic screen is kept exactly, because bookmarks and HTMX depend on it: a
+// GET form posting name, runtime, sort and order to /jobs, a panel #definitions-panel that swaps
+// itself (hx-select), the search box #definitions-name with hx-preserve, and the same sort links.
+// What changes is the markup, the one-line rows, and Launch: a button that opens the launch prompt in
+// a dialog (see launchDialog) instead of leaving the list.
+templ NextDefinitionsPage(nav Nav, v DefinitionsView) {
+	@NextLayout(nav) {
+		@pageHeader("Templates", "") {
+			if nav.Can("author") {
+				// Creating is the main path. A preset is a starting point for one, so it is the quieter entry.
+				<span title="Start from a ready-made preset">
+					@btnSecondary("/templates", "From a preset", "sparkles")
+				</span>
+				@btnPrimary("/jobs/new", "New template", "plus")
+			}
+		}
+		@notice(v.Notice, v.NoticeKind)
+		<div id="definitions-panel">
+			<form
+				class="mb-4 flex flex-wrap items-center gap-2"
+				method="get"
+				action="/jobs"
+				hx-get="/jobs"
+				hx-trigger="change, keyup changed delay:400ms from:input[name='name'], search from:input[name='name']"
+				hx-target="#definitions-panel"
+				hx-select="#definitions-panel"
+				hx-swap="outerHTML"
+				hx-push-url="true"
+			>
+				<label class="relative min-w-0 flex-1 basis-56">
+					<span class="sr-only">Name</span>
+					<span class="pointer-events-none absolute inset-y-0 left-3 grid place-items-center text-ink-3">
+						@icon("search", "size-4")
+					</span>
+					<input
+						id="definitions-name"
+						hx-preserve="true"
+						class="h-9 w-full rounded-lg border border-line bg-surface pr-3 pl-9 text-[13.5px] placeholder:text-ink-3 focus:border-accent focus:ring-2 focus:ring-accent/20 focus:outline-none"
+						type="search"
+						name="name"
+						value={ v.Filter.Name }
+						placeholder="Name"
+						autocomplete="off"
+					/>
+				</label>
+				@nextSelect("runtime", "Runtime") {
+					@option("", "Any runtime", v.Filter.Runtime == "")
+					for _, rt := range v.Runtimes {
+						@option(rt.Value, rt.Label, v.Filter.Runtime == rt.Value)
+					}
+					@option(customImageRuntime, "A pinned image", v.Filter.Runtime == customImageRuntime)
+				}
+				if len(v.Labels) > 0 {
+					@nextSelect("label", "Label") {
+						@option("", "Any label", v.Filter.Label == "")
+						for _, l := range v.Labels {
+							@option(l, l, v.Filter.Label == l)
+						}
+					}
+				}
+				@sortFields(v.Table)
+				<noscript>
+					<button class={ btnClass("secondary") } type="submit">Filter</button>
+				</noscript>
+				if v.Filtered {
+					<a class="inline-flex h-9 items-center gap-1.5 rounded-lg px-3 text-[13.5px] text-ink-2 hover:bg-sunken hover:text-ink" href="/jobs">
+						@icon("x", "size-4")
+						Clear
+					</a>
+				}
+			</form>
+			if len(v.Rows) == 0 {
+				@card("") {
+					// Which kind of empty matters: "nothing matches" is about the search box, "nothing yet"
+					// about the account, and only the second offers to create the first template.
+					if v.Filtered {
+						@emptyState("search", "No template matches this filter", "")
+					} else {
+						@emptyState("templates", "No templates yet", "") {
+							if nav.Can("author") {
+								<div class="mt-4">
+									@btnPrimary("/jobs/new", "New template", "plus")
+								</div>
+							}
+						}
+					}
+				}
+			} else {
+				@tableWrap() {
+					<thead>
+						<tr>
+							@nextSortHead(v.Table, "Template", "name", "")
+							<th class="w-72 border-b border-line bg-surface-2 px-4 py-2.5 text-[11.5px] font-medium uppercase tracking-wider text-ink-3 max-2xl:hidden">Description</th>
+							@nextSortHead(v.Table, "Runtime", "runtime", "w-36 max-xl:hidden")
+							@nextSortHead(v.Table, "Schedule", "schedule", "w-44 max-md:hidden")
+							@nextSortHead(v.Table, "Last run", "last", "w-40 max-sm:hidden")
+							@nextSortHead(v.Table, "Success · 7d", "success", "w-32 max-xl:hidden")
+							// Two more sort keys of the classic list, on screens wide enough to spare the room.
+							@nextSortHead(v.Table, "Median", "median", "w-24 text-right max-[1700px]:hidden")
+							@nextSortHead(v.Table, "Runs", "runs", "w-20 text-right max-[1700px]:hidden")
+							<th class="w-28 border-b border-line bg-surface-2"><span class="sr-only">Launch</span></th>
+							<th class="w-12 border-b border-line bg-surface-2"><span class="sr-only">Actions</span></th>
+						</tr>
+					</thead>
+					<tbody>
+						for _, r := range v.Rows {
+							<tr { rowAttrs(jobURL(r.Name))... }>
+								<td class="px-4 py-2">
+									<div class="flex min-w-0 items-center gap-2">
+										<a href={ templ.SafeURL(jobURL(r.Name)) } class="truncate font-semibold text-ink hover:text-accent" title={ r.Name }>{ r.Name }</a>
+										<span class="flex shrink-0 items-center gap-1.5 max-sm:hidden">
+											@nextRunningPill(nav, r.Name)
+											for _, l := range r.Tags {
+												@labelLink(l)
+											}
+											if r.Suspended {
+												@pill("Disabled", "warn")
+											}
+											for _, w := range r.Warnings {
+												@pill(w, "fail")
+											}
+										</span>
+									</div>
+									// The display name, or the description when there is none, as the grey second line.
+									if sub := firstNonEmpty(nonSame(r.DisplayName, r.Name), firstLine(r.Description)); sub != "" {
+										<span class="block truncate text-[12px] leading-5 text-ink-3" title={ sub }>{ sub }</span>
+									}
+								</td>
+								@cell(firstLine(r.Description), "text-ink-2 max-2xl:hidden")
+								<td class="truncate px-4 py-2.5 max-xl:hidden" title={ r.Runtime }>
+									@runtimeChip(r.Badge, r.Runtime)
+								</td>
+								{{ words, expr := scheduleWords(r.Schedule) }}
+								<td class="truncate px-4 py-2.5 max-md:hidden" title={ firstNonEmpty(expr, words) }>
+									if expr == "" {
+										<span class="text-ink-3">{ words }</span>
+									} else if words != "" && words != "On demand" {
+										<span class="text-ink">{ words }</span>
+									} else {
+										<span class="font-mono text-[12.5px]">{ expr }</span>
+									}
+								</td>
+								<td class="truncate px-4 py-2.5 max-sm:hidden" title={ r.LastWhen }>
+									if r.LastPhase == "never run" {
+										<span class="text-ink-3">Never run</span>
+									} else {
+										<span class="inline-flex items-center gap-2">
+											@pill(r.LastPhase, tone(r.LastClass))
+											<span class="text-[12.5px] text-ink-3 max-xl:hidden">{ r.LastWhen }</span>
+										</span>
+									}
+								</td>
+								<td class="truncate px-4 py-2.5 max-xl:hidden" title={ fmt.Sprintf("%s runs · median %s", r.Runs7d, r.Median) }>
+									@nextSuccess(r)
+								</td>
+								<td class="truncate px-4 py-2.5 text-right font-mono text-[12.5px] tabular-nums max-[1700px]:hidden">{ r.Median }</td>
+								<td class="truncate px-4 py-2.5 text-right font-mono text-[12.5px] tabular-nums max-[1700px]:hidden">{ r.Runs7d }</td>
+								<td class="px-2 py-2 text-right">
+									if nav.Can("operator") {
+										<a href={ templ.SafeURL(jobURL(r.Name, "launch")) } class={ btnClass("primary") } title={ "Launch " + r.Name } { launchAttrs(jobURL(r.Name, "launch"), true)... }>
+											@icon("rocket", "size-4")
+											Launch
+										</a>
+									}
+								</td>
+								@rowMenu(nav, templateActions(nav, r))
+							</tr>
+						}
+					</tbody>
+				}
+			}
+		</div>
+		// Outside the panel: a filter swaps the panel, and must not take an open dialog with it.
+		@launchDialog()
+	}
+}
+
+// nextSuccess is the 7-day success rate with a small bar; "no run" reads as a dash, never as 0 %.
+templ nextSuccess(r DefinitionRow) {
+	if r.successPct() < 0 {
+		<span class="text-ink-3">—</span>
+	} else {
+		<span class="inline-flex items-center gap-2.5">
+			<span class="h-1.5 w-14 flex-none overflow-hidden rounded-full bg-sunken">
+				<span class={ "block h-full rounded-full", meterTone(r.successPct()) } style={ segWidth(r.successPct()) }></span>
+			</span>
+			<span class="font-mono text-[12.5px] tabular-nums text-ink-2">{ r.SuccessPct }</span>
+		</span>
+	}
+}
+
+// launchDialog is the dialog the launch prompt opens in. Its body is filled by htmx from
+// GET /jobs/{name}/launch (see launchAttrs) and shown by launch.js. The form inside is an ordinary
+// form posting to POST /jobs/{name}/launch, so the browser follows the redirect exactly as it does
+// from the full page.
+templ launchDialog() {
+	<dialog id="launch-dialog" aria-label="Launch" class="m-auto w-[min(40rem,calc(100vw-1.5rem))] overflow-y-auto rounded-2xl border border-line bg-surface p-0 text-ink shadow-2xl backdrop:bg-black/40 backdrop:backdrop-blur-[2px]">
+		<div id="launch-body"></div>
+	</dialog>
+}
+
+// labelLink is a template's label: a quiet chip that is a link to the list filtered by it.
+templ labelLink(l string) {
+	<a class="inline-flex h-5 items-center rounded-full bg-accent/10 px-2 text-[11.5px] font-medium text-accent hover:bg-accent/20" href={ templ.SafeURL("/jobs?label=" + url.QueryEscape(l)) }>{ l }</a>
+}

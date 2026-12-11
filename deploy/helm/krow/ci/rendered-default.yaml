@@ -1,0 +1,696 @@
+---
+# Source: krow/templates/jobs-namespace.yaml
+# The namespace emitted workloads land in, and nothing else.
+#
+# Pod Security Standard `restricted` is enforced here rather than merely warned
+# about, because the code that runs in this namespace is supplied by whoever can
+# reach the UI. The emitter already sets every field `restricted` requires
+# (runAsNonRoot, readOnlyRootFilesystem, drop ALL, seccomp RuntimeDefault), so
+# enforcement should never reject a krow-generated pod — and if it ever does,
+# that is a bug in the emitter surfacing loudly instead of a workload quietly
+# running with more privilege than intended.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: krow-jobs
+  labels:
+    app.kubernetes.io/name: krow
+    app.kubernetes.io/instance: krow
+    app.kubernetes.io/version: "v0.6.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: krow-0.6.0
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+  annotations:
+    # Helm would delete this namespace on `helm uninstall`, taking every running
+    # Job and every CronJob with it. Deleting scheduled work has to be an
+    # explicit act, not a side effect of removing the product that created it —
+    # the same reason deleting a definition in the UI leaves its CronJob alone.
+    helm.sh/resource-policy: keep
+---
+# Source: krow/templates/networkpolicy.yaml
+# NetworkPolicy for the krow pod itself.
+#
+# Not to be confused with the policy on each emitted workload: that one is
+# produced per definition by the manifest emitter, from the definition's own
+# egress settings, and is not this chart's business.
+#
+# krow needs the apiserver and DNS, and — once either of two optional features
+# is configured — outbound HTTPS. That sentence used to read "it pulls no
+# images, calls no webhooks and talks to no registry", which was true when it
+# was written and became false twice over without this file noticing:
+#
+#   Single sign-on   fetches the provider's discovery document and exchanges
+#                    the authorization code at its token endpoint, both over
+#                    TLS to an issuer this chart knows about. So the rule below
+#                    renders exactly when auth.oidc.issuer is set.
+#   Notifications    POST to a target URL. Those come from the environment
+#                    rather than from values — a webhook URL is a credential —
+#                    so the chart cannot know the destination or even the port,
+#                    and networkPolicy.extraEgressRules is the answer. It is
+#                    named on the value, because the failure otherwise is a
+#                    notification that never arrives and nothing saying why.
+#
+# The shape of that failure is why this matters more than a missing rule
+# usually would: a denied egress is a timeout, the screen says the provider did
+# not answer, and nothing anywhere names a NetworkPolicy. On a CNI that does not
+# enforce policies it works, which is worse — it means the cluster where it
+# breaks is not the cluster where it was tested. See audit INFRA-9.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: krow
+  labels:
+    app.kubernetes.io/name: krow
+    app.kubernetes.io/instance: krow
+    app.kubernetes.io/version: "v0.6.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: krow-0.6.0
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: krow
+      app.kubernetes.io/instance: krow
+      app.kubernetes.io/component: krow
+  policyTypes: [Ingress, Egress]
+  ingress:
+    # Who may reach the UI is an access-control decision, not a networking
+    # detail: krow has no authentication, and a POST to /jobs/{name}/launch
+    # creates a Job running whatever the definition says. So this rule is the
+    # only thing standing between "any workload in the cluster" and code
+    # execution in the jobs namespace, and it is not left implicit.
+    #
+    # The previous default omitted `from` entirely whenever ingressFrom was
+    # empty, which in Kubernetes means *every* source — the opposite of what the
+    # comment on the value claimed. Empty now means the release namespace.
+    - ports:
+        - protocol: TCP
+          port: 8080
+      # The narrowest default that leaves anything working: krow's own namespace.
+      # An ingress controller almost never runs here, which is why enabling
+      # .Values.ingress while leaving this at the default is refused outright
+      # (see the check in deployment.yaml) rather than silently returning 503.
+      from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: krow
+      # Not covered by any of the above: kubelet probe traffic originates from
+      # the node rather than from a pod, and whether a NetworkPolicy applies to
+      # it is up to the CNI. If /readyz starts failing only after this rule is
+      # narrowed, that is the cause — add an ipBlock for the node network.
+  egress:
+    # Cluster DNS. Both protocols: some resolvers fall back to TCP for large
+    # responses and a UDP-only rule fails intermittently, which is the worst
+    # kind of failure.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # The apiserver.
+    # No apiServerCIDR given, so this allows the port to any address — which is
+    # weaker than it looks and is why the value exists. Set it to the real
+    # endpoint (`kubectl get endpoints kubernetes -n default`) to turn this into
+    # a /32.
+    - ports:
+        - protocol: TCP
+          port: 6443
+    # SSH, for Scan hosts on the credential form.
+    #
+    # `ne (toString …) "false"` and NOT `| default true`, which was here and which
+    # silently made the documented off-switch do nothing. Go's `default` substitutes
+    # whenever the piped value is *empty*, and boolean false is empty — so
+    # `false | default true` is true, and an operator who set
+    # allowHostKeyScanEgress: false kept unrestricted SSH egress while believing
+    # they had removed it. A value whose whole purpose is to be turned off cannot be
+    # read through a helper that cannot see the difference between off and absent.
+    #
+    # Comparing the string keeps the nil case working, which is what `default` was
+    # reached for: an install that predates this value renders nil under
+    # `helm upgrade --reuse-values`, `toString` gives "<nil>", and the rule stays —
+    # the pattern TestNewValuesSurviveReuseValues generalises. Only an explicit
+    # false removes it.
+    #
+    # Unnarrowed on purpose, and this is the one weakening in this file. The
+    # addresses to scan come out of a form, so there is no set of destinations the
+    # chart could know in advance; restricting them per host is a follow-up, and
+    # until it exists the honest thing is an open rule that says so rather than a
+    # value that looks narrow. What bounds it meanwhile is on the other side: the
+    # port is fixed at 22 by the scanner and is not settable from a request, the
+    # route needs the author role, and no scanner is wired at all unless
+    # allowSecretCreation is on. So this admits "SSH to anywhere krow can route"
+    # for a caller who could already register the credential.
+    #
+    # Set it false where that is not acceptable; the form then says to paste the
+    # output of ssh-keyscan, which is how it worked before scanning existed.
+    - ports:
+        - protocol: TCP
+          port: 22
+    # Outbound HTTPS for single sign-on, and ONLY when single sign-on is
+    # configured.
+    #
+    # Gated on the issuer rather than on a switch of its own, so the default
+    # render does not move and an install that does not use SSO gains no egress.
+    # `auth.oidc.issuer` is the one destination this chart is told about, and
+    # startup refuses an issuer that is not https — so the port is known even
+    # though the address is not.
+    #
+    # A hostname cannot become an ipBlock at render time, which is why this is a
+    # port-only rule by default: it admits TCP 443 to anywhere krow can route to.
+    # That is the same weakening the SSH rule above states plainly, for the same
+    # reason, and it is narrowable here in a way that one is not — a provider has
+    # one address and a form's hosts do not. Set oidcEgressCIDRs to the issuer's
+    # addresses and this becomes a rule about them:
+    #
+    #   oidcEgressCIDRs: ["203.0.113.10/32"]
+    #
+    # allowOIDCEgress: false removes it entirely, for an operator who would
+    # rather write the rule themselves in extraEgressRules. The comparison is
+    # `ne (toString …) "false"` and not `| default true` for the reason the SSH
+    # rule gives above: Go's `default` cannot tell false from absent, and this is
+    # a value whose whole purpose is to be turned off.
+    #
+    # Read through `default dict`, which is not decoration either: an upgrade with
+    # --reuse-values from a release that predates the auth block renders with no
+    # `auth` key at all, and `.Values.auth.oidc.issuer` on a nil `auth` is a
+    # render failure rather than an empty string. TestNoOrganisationMapMeansNoFlag
+    # already renders that shape and is what caught it.
+---
+# Source: krow/templates/jobs-namespace.yaml
+# The identity emitted workloads run as. It holds no Role and no RoleBinding,
+# here or anywhere: a batch job needs no API access, and giving it any would
+# make every script that runs here a potential path into the cluster.
+#
+# automountServiceAccountToken: false means the token is not even projected
+# into the pod, so a compromised script has no credential to steal — not a
+# useless one, none.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: krow-job-default
+  namespace: krow-jobs
+  labels:
+    app.kubernetes.io/name: krow
+    app.kubernetes.io/instance: krow
+    app.kubernetes.io/version: "v0.6.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: krow-0.6.0
+    app.kubernetes.io/component: job
+automountServiceAccountToken: false
+---
+# Source: krow/templates/rbac.yaml
+# The minimal RBAC, as one page. Templated from deploy/rbac.yaml.
+#
+# What krow CAN do, and only in the jobs namespace:
+#   - create/patch/delete CronJobs, Jobs, ConfigMaps, NetworkPolicies,
+#     ServiceAccounts (the objects it compiles)
+#   - read Pods and their logs (the archive)
+#   - list Secrets by metadata only (existence checks)
+#
+# What krow CANNOT do, and this is the part worth reading:
+#   - no verbs on rbac.authorization.k8s.io at all. It can create a
+#     ServiceAccount but can never grant it anything, so there is no
+#     escalation path from "krow creates an identity" to "that identity has
+#     permissions".
+#   - no get/read on Secrets. The metadata-only client returns
+#     PartialObjectMetadata, whose Go type has no Data field. Note honestly
+#     that RBAC cannot express "metadata only" — `list` on secrets does allow
+#     reading values over the wire. The guarantee is enforced by the client and
+#     the type system, and this comment is here so nobody believes the Role
+#     alone is what stops it.
+#   - no pods/exec, pods/attach or pods/portforward. It cannot get a shell in
+#     a workload it created.
+#   - no Deployments, StatefulSets or DaemonSets. It cannot create anything
+#     that outlives a job.
+#   - nothing cluster-scoped. No ClusterRole, no ClusterRoleBinding.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: krow
+  namespace: krow
+  labels:
+    app.kubernetes.io/name: krow
+    app.kubernetes.io/instance: krow
+    app.kubernetes.io/version: "v0.6.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: krow-0.6.0
+---
+# Source: krow/templates/rbac.yaml
+# The retention pass's identity: no Role, no RoleBinding, no token.
+#
+# It exists precisely so that retention does not run as krow. The pass talks to a volume and
+# never to the apiserver, so an identity with nothing bound to it is not a shortcut — it is
+# the accurate description of what the pass needs, and it means a bug in the deletion path
+# cannot reach a CronJob or a Secret.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: krow-retention
+  namespace: krow
+  labels:
+    app.kubernetes.io/name: krow
+    app.kubernetes.io/instance: krow
+    app.kubernetes.io/version: "v0.6.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: krow-0.6.0
+    app.kubernetes.io/component: retention
+automountServiceAccountToken: false
+---
+# Source: krow/templates/repo-sync.yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: krow-repo-sync
+  namespace: krow-jobs
+  labels:
+    app.kubernetes.io/name: krow
+    app.kubernetes.io/instance: krow
+    app.kubernetes.io/version: "v0.6.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: krow-0.6.0
+    app.kubernetes.io/component: repo-sync
+---
+# Source: krow/templates/pvc.yaml
+# The execution archive: meta.db plus one zstd log shard file per day.
+#
+# ReadWriteOnce, which is why the Deployment is pinned to one replica with
+# strategy Recreate. Do not "fix" this with ReadWriteMany: SQLite over a network
+# filesystem is a corruption path — advisory locking is unreliable over NFS, and
+# WAL mode needs shared memory a network client cannot get.
+#
+# Retention deletes whole per-day shard files rather than running bulk DELETE,
+# so the volume does not need headroom for a VACUUM. Size it for the log volume
+# you keep, not for twice it.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: krow-data
+  labels:
+    app.kubernetes.io/name: krow
+    app.kubernetes.io/instance: krow
+    app.kubernetes.io/version: "v0.6.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: krow-0.6.0
+    app.kubernetes.io/component: krow
+  annotations:
+    # The archive is the one thing here that cannot be regenerated: it is the
+    # record of what ran. Definitions can be recreated from a form; execution
+    # history cannot be recreated from anything.
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 10Gi
+---
+# Source: krow/templates/rbac.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: krow
+  namespace: krow-jobs
+  labels:
+    app.kubernetes.io/name: krow
+    app.kubernetes.io/instance: krow
+    app.kubernetes.io/version: "v0.6.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: krow-0.6.0
+rules:
+  # The workloads it compiles. No `deletecollection`: removing many objects at
+  # once is never something the product needs and is a wide blast radius.
+  - apiGroups: ["batch"]
+    resources: ["cronjobs", "jobs"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+
+  # Snippets and parameter values. Content-addressed and immutable, so update
+  # is not needed — but patch is, for the ownership labels on re-apply.
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["get", "list", "watch", "create", "patch", "delete"]
+
+  # The restrictive default policy on every emitted workload.
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["networkpolicies"]
+    verbs: ["get", "list", "watch", "create", "patch", "delete"]
+
+  # The identity emitted workloads run as. Creating one is safe precisely
+  # because krow has no RBAC verbs: it cannot bind a Role to it.
+  - apiGroups: [""]
+    resources: ["serviceaccounts"]
+    # create, never patch. krow makes sure a job's identity exists and has no opinion about it
+    # beyond that; `patch` would let it modify an account a platform team owns, and it was only
+    # ever here because the apply path used server-side apply on this object. It no longer does —
+    # see apply.Cluster.ensureServiceAccount, and the conflict it used to cause with this chart.
+    verbs: ["get", "list", "watch", "create"]
+
+  # The archive. `watch` is how capture stays event-driven rather than polled;
+  # pods/log is the output itself.
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+
+  # Secret existence checks, for the "a referenced Secret disappeared" badge.
+  #
+  # `list` is required and is not a small grant: a Kubernetes list returns whole objects,
+  # data included, so this permits reading every Secret value in the namespace. Omitting
+  # `get` does not change that, and RBAC offers no verb meaning "metadata only" — which
+  # is why the no-read-back guarantee is enforced in the code (the metadata-only client,
+  # whose PartialObjectMetadata has no Data field, plus a test that fails the build if
+  # typed Secret handling appears outside internal/krow/secretwrite) and must not be
+  # claimed from this file.
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["list", "watch"]
+
+  # Events, for explaining why a pod never started (ImagePullBackOff,
+  # CreateContainerConfigError — the visible symptom of a deleted Secret).
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["get", "list", "watch"]
+
+  # PVC reads, to validate a dependency cache claim exists and is
+  # ReadWriteMany before emitting a definition that would hang on attach.
+  - apiGroups: [""]
+    resources: ["persistentvolumeclaims"]
+    verbs: ["get", "list"]
+---
+# Source: krow/templates/repo-sync.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: krow-repo-sync
+  namespace: krow-jobs
+  labels:
+    app.kubernetes.io/name: krow
+    app.kubernetes.io/instance: krow
+    app.kubernetes.io/version: "v0.6.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: krow-0.6.0
+    app.kubernetes.io/component: repo-sync
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["create", "get", "patch"]
+---
+# Source: krow/templates/rbac.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: krow
+  namespace: krow-jobs
+  labels:
+    app.kubernetes.io/name: krow
+    app.kubernetes.io/instance: krow
+    app.kubernetes.io/version: "v0.6.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: krow-0.6.0
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: krow
+subjects:
+  - kind: ServiceAccount
+    name: krow
+    # The subject lives in the release namespace; the Role and binding live in
+    # the jobs namespace. That is the point of the split.
+    namespace: krow
+---
+# Source: krow/templates/repo-sync.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: krow-repo-sync
+  namespace: krow-jobs
+  labels:
+    app.kubernetes.io/name: krow
+    app.kubernetes.io/instance: krow
+    app.kubernetes.io/version: "v0.6.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: krow-0.6.0
+    app.kubernetes.io/component: repo-sync
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: krow-repo-sync
+subjects:
+  - kind: ServiceAccount
+    name: krow-repo-sync
+    namespace: krow-jobs
+---
+# Source: krow/templates/service.yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: krow
+  labels:
+    app.kubernetes.io/name: krow
+    app.kubernetes.io/instance: krow
+    app.kubernetes.io/version: "v0.6.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: krow-0.6.0
+    app.kubernetes.io/component: krow
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: krow
+    app.kubernetes.io/instance: krow
+    app.kubernetes.io/component: krow
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+# Source: krow/templates/deployment.yaml
+# krow — the whole product: one Go binary, one SQLite file, no sidecars.
+#
+# replicas: 1 and strategy Recreate, both load-bearing:
+#   - the archive PVC is ReadWriteOnce, so two pods cannot mount it, which a
+#     rolling update would require;
+#   - v1 has no leader election, so a second replica would duplicate every
+#     apply (archiving would stay correct — Put upserts on pod UID — but
+#     applies would not). See docs/step0/06-failure-modes.md #10.
+#
+# The redeploy gap costs on-demand launches and costs scheduled runs nothing:
+# the CronJobs are in the cluster and kube-controller-manager triggers them.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: krow
+  labels:
+    app.kubernetes.io/name: krow
+    app.kubernetes.io/instance: krow
+    app.kubernetes.io/version: "v0.6.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: krow-0.6.0
+    app.kubernetes.io/component: krow
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: krow
+      app.kubernetes.io/instance: krow
+      app.kubernetes.io/component: krow
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: krow
+        app.kubernetes.io/instance: krow
+        app.kubernetes.io/component: krow
+      annotations:
+        # Roll the pod when the catalog changes, so a new runtime is picked up
+        # without waiting for the in-process poll.
+    spec:
+      serviceAccountName: krow
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        # The distroless image runs as 65532. A fresh block volume mounts
+        # root-owned, so have the kubelet chgrp it or the process cannot create
+        # meta.db. NFS-backed volumes ignore fsGroup — chown the export.
+        fsGroup: 65532
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: krow
+          image: ghcr.io/schmitech-fr/krow:v0.6.0
+          imagePullPolicy: IfNotPresent
+          args:
+            - -addr=:8080
+            - -data-dir=/data
+            - -catalog-dir=/etc/krow/catalog
+            - -jobs-namespace=krow-jobs
+            - -git-image=docker.io/alpine/git@sha256:2306e2b05ee0ef99f5d25b0779f645b24ae9f91ba187107503592fcdfe78da3a
+            - -repo-sync-image=ghcr.io/schmitech-fr/krow:v0.6.0
+            - -repo-sync-service-account=krow-repo-sync
+          ports:
+            - name: http
+              containerPort: 8080
+          # ONE env: block, and it has to stay one.
+          #
+          # A container may carry only one `env:` key. A second one is not a merge and not an error:
+          # YAML takes the last and silently discards the first. That shipped once — adding the forge
+          # variables in their own `env:` dropped KROW_JOBS_NAMESPACE out of the rendered Deployment,
+          # and nothing failed because the same value also arrives as an argument. The next env-only
+          # value would have vanished the same way, with no symptom. TestTheContainerHasExactlyOneEnvBlock
+          # is what keeps this from happening again; add new variables *inside* here.
+          env:
+            # Present for completeness: krow uses rest.InClusterConfig() and
+            # reads no kubeconfig. There is nothing to configure here.
+            - name: KROW_JOBS_NAMESPACE
+              value: krow-jobs
+          startupProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 5
+            failureThreshold: 30
+          readinessProbe:
+            httpGet: { path: /readyz, port: http }
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            initialDelaySeconds: 10
+            periodSeconds: 15
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            limits:
+              cpu: 500m
+              memory: 512Mi
+            requests:
+              cpu: 50m
+              memory: 128Mi
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: krow-data
+---
+# Source: krow/templates/retention-cronjob.yaml
+# Log retention, as a CronJob.
+#
+# This is the product's own rule turned on the product. Deleting old logs on a schedule is
+# exactly the shape of work krow exists to compile into a CronJob, so a timer inside the
+# server would have meant shipping the one component the README says krow does not have —
+# and this chart would have needed a paragraph explaining the exception. There isn't one.
+#
+# The whole of retention is `os.Remove` on a day file plus one UPDATE, so the pod is the
+# same image doing one pass and exiting. If krow is switched off, retention stops happening
+# to an archive that is also not growing, which is the correct coupling.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: krow-retention
+  labels:
+    app.kubernetes.io/name: krow
+    app.kubernetes.io/instance: krow
+    app.kubernetes.io/version: "v0.6.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: krow-0.6.0
+    app.kubernetes.io/component: retention
+spec:
+  schedule: "17 3 * * *"
+  # UTC, because a shard day is UTC by definition. Left to the node's zone, a pass could run
+  # twice on the day the clocks change and skip one on the day they change back.
+  timeZone: Etc/UTC
+  # Forbid, and it is load-bearing rather than tidy: two passes over one SQLite file would
+  # contend for the write lock, and a pass that overran its window would otherwise be joined
+  # by the next one rather than replaced by it.
+  concurrencyPolicy: Forbid
+  # A pass that could not start on time is skipped, not queued. There is no work to catch up
+  # on — the next pass reads the shard index and does whatever is outstanding — so a missed
+  # run costs one day of delay and nothing else.
+  startingDeadlineSeconds: 600
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      # Bounded, because an unbounded batch job holding the archive's write lock is an outage
+      # of the product it is meant to be maintaining. Ten minutes is far more than a pass
+      # needs: the work is a handful of unlinks and one UPDATE per dropped day.
+      activeDeadlineSeconds: 600
+      # One retry. The pass is idempotent — it reads the truth out of the shard index every
+      # time — so retrying is safe, and beyond that the daily schedule is the retry.
+      backoffLimit: 1
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: krow
+            app.kubernetes.io/instance: krow
+            app.kubernetes.io/component: retention
+        spec:
+          restartPolicy: Never
+          # Not krow's ServiceAccount. Retention talks to a volume and never to the
+          # apiserver, so it gets an identity with no permissions and no mounted token —
+          # the same reasoning that keeps emitted jobs off the product's identity.
+          serviceAccountName: krow-retention
+          automountServiceAccountToken: false
+          # Required onto the node running krow, with the operator's own affinity merged
+          # around the pin — see krow.archiveAffinity for why the pin is unconditional.
+          affinity:
+            podAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+              - labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/component: krow
+                    app.kubernetes.io/instance: krow
+                    app.kubernetes.io/name: krow
+                topologyKey: kubernetes.io/hostname
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            # The same fsGroup as the product, or this pod cannot write the file it is
+            # deleting rows from.
+            fsGroup: 65532
+            fsGroupChangePolicy: OnRootMismatch
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: retention
+              image: ghcr.io/schmitech-fr/krow:v0.6.0
+              imagePullPolicy: IfNotPresent
+              args:
+                - -retain
+                - -data-dir=/data
+                - -retain-log-days=30
+                - -retain-activity-days=365
+              securityContext:
+                allowPrivilegeEscalation: false
+                # Read-only root, and the archive volume is the one writable path. Retention
+                # deletes files; it has no reason to be able to create any elsewhere.
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              resources:
+                limits:
+                  cpu: 250m
+                  memory: 256Mi
+                requests:
+                  cpu: 20m
+                  memory: 64Mi
+              volumeMounts:
+                - name: data
+                  mountPath: /data
+          volumes:
+            - name: data
+              persistentVolumeClaim:
+                claimName: krow-data

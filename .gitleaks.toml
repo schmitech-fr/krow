@@ -1,0 +1,9 @@
+# gitleaks runs on the whole history before anything is published. The default rules, plus the
+# one documented example they mistake for a key: a kubectl command naming a CA file by its path.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "deploy/helm/krow/README.md: --from-file names a file, it carries no value"
+regexTarget = "line"
+regexes = ['''--from-file=ca\.crt=internal-ca\.pem''']

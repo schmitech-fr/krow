@@ -1,0 +1,29 @@
+# The one to run first once credentials are registered: a few shell commands, no dependencies and no
+# parameters, so if SSH and sudo are right here they are right everywhere.
+apiVersion: krow.dev/v1alpha1
+kind: JobTemplate
+metadata:
+  name: empty-cache-workers
+spec:
+  displayName: Drop the page cache on the workers
+  description: >-
+    echo 2 > /proc/sys/vm/drop_caches on every host in the inventory. Reclaims dentries and inodes; 1
+    would be the page cache alone and 3 both.
+  notes: >-
+    Give this job an inventory of the workers alone rather than a Limit over a wider one. Limit cannot
+    narrow the network policy, and the inventory is what opens port 22.
+  runtime: ansible-2.21
+  entrypoint: playbooks/empty-cache.yml
+  credentials: [machine-identity]
+  execution:
+    backoffLimit: 0
+    # A few shell commands: a deadline in minutes, not hours.
+    activeDeadlineSeconds: 600
+    ttlSecondsAfterFinished: 86400
+  resources:
+    cpuRequest: 50m
+    cpuLimit: 500m
+    memoryRequest: 128Mi
+    memoryLimit: 512Mi
+  network:
+    egressMode: https

@@ -1,0 +1,93 @@
+package ui
+
+import "strings"
+
+// NextPresetsPage lists the job templates this version ships, in the modern skin. Using one is a link,
+// not a form: it changes nothing, it opens the authoring form with its fields written, and nothing is
+// recorded about the preset once the template is saved. That explanation is the info mark's tooltip.
+templ NextPresetsPage(nav Nav, v TemplatesView) {
+	@NextLayout(nav) {
+		@pageHeader("Presets", "") {
+			<span class="text-ink-3" title="Ready-made starting points for common templates. Use opens the ordinary template form with these values filled in, so you pick a repository, an inventory and a credential and press Create template. Nothing is recorded about the preset: once saved it is an ordinary template, and a later change to a preset reaches no existing template.">
+				@icon("info", "size-4")
+			</span>
+			@btnSecondary("/jobs/new", "Blank template", "plus")
+		}
+		if len(v.Rows) == 0 {
+			@card("") {
+				@emptyState("sparkles", "No preset", "")
+			}
+		} else {
+			@tableWrap() {
+				<thead>
+					<tr>
+						@th("Preset", "w-44 sm:w-72")
+						@th("Description", "max-md:hidden")
+						@th("Runs on", "w-36 max-lg:hidden")
+						@th("When", "w-40 sm:w-48")
+						<th class="w-12 border-b border-line bg-surface-2"><span class="sr-only">Actions</span></th>
+					</tr>
+				</thead>
+				<tbody>
+					for _, t := range v.Rows {
+						// A preset whose runtime this instance's catalog lacks (an operator's catalog.runtimes
+						// replaces the shipped directory) has nowhere to go, so its row is inert and says why.
+						if t.Missing {
+							<tr>
+								@nextPresetCells(nav, t)
+							</tr>
+						} else {
+							<tr { rowAttrs(presetURL(t))... }>
+								@nextPresetCells(nav, t)
+							</tr>
+						}
+					}
+				</tbody>
+			}
+		}
+	}
+}
+
+templ nextPresetCells(nav Nav, t TemplateRow) {
+	<td class="px-4 py-2" title={ presetTitle(t) }>
+		if t.Missing {
+			<span class="block truncate font-semibold text-ink">{ t.Name }</span>
+		} else {
+			<a href={ templ.SafeURL(presetURL(t)) } class="block truncate font-semibold text-ink hover:text-accent">{ t.Name }</a>
+		}
+		<span class="block truncate text-[12px] leading-5 text-ink-3">{ t.DisplayName }</span>
+	</td>
+	@cell(t.Description, "text-ink-2 max-md:hidden")
+	<td class="truncate px-4 py-2.5 text-ink-2 max-lg:hidden" title={ t.Runtime }>
+		{ t.Runtime }
+		if t.Missing {
+			<span title={ "This instance's catalog has no runtime called " + t.Runtime + "." }>
+				@pill("missing", "fail")
+			</span>
+		}
+	</td>
+	@cell(t.When, "font-mono text-[12.5px]")
+	@rowMenu(nav, presetActions(t))
+}
+
+func presetURL(t TemplateRow) string { return "/jobs/new?template=" + t.Name }
+
+// presetTitle carries what the classic cell printed under the name: what it asks at launch and what
+// only the library can supply.
+func presetTitle(t TemplateRow) string {
+	out := t.DisplayName
+	if len(t.Asks) > 0 {
+		out += " — asks at launch: " + strings.Join(t.Asks, ", ")
+	}
+	if len(t.Needs) > 0 {
+		out += " — you pick: " + strings.Join(t.Needs, ", ")
+	}
+	return out
+}
+
+func presetActions(t TemplateRow) []rowAction {
+	if t.Missing {
+		return nil
+	}
+	return []rowAction{{Label: "Use", Icon: "rocket", Href: presetURL(t)}}
+}

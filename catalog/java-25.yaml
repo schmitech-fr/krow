@@ -1,0 +1,78 @@
+# Runtime catalog entry. Data, not code.
+#
+# Java is here as the single-file-source case: since JEP 330 (Java 11) `java Foo.java`
+# compiles and runs in one step, which is what makes a pasted snippet viable at all
+# without krow becoming a build system. Anything with dependencies belongs in a git
+# project with a real build, or in a custom image — which is why this entry declares
+# no package manager: resolving a Maven tree at job start is a build, and krow does
+# not build.
+#
+# The JDK image, not the JRE: single-file source mode compiles before it runs, so a
+# JRE would fail on every job. Digest resolved from
+# docker.io/library/eclipse-temurin:25-jdk on 2026-07-25.
+apiVersion: krow.dev/v1alpha1
+kind: Runtime
+metadata:
+  name: java-25
+  displayName: Java 25 (LTS)
+  language: java
+  version: "25"
+  icon: "Jv"
+  color: "#f89820"
+
+spec:
+  image:
+    repository: docker.io/library/eclipse-temurin
+    tag: 25-jdk
+    digest: sha256:884a2f8692cc1e2c7e21f95914adf0ae0eafee9a7eb663a12169cc44468256ec
+
+  workingDir: /workspace
+  codeMountPath: /krow/code
+  fileExtension: .java
+
+  # Single-file source mode. No javac step, no jar, no classpath to assemble.
+  command: ["java"]
+  argsTemplate: ["{{ .CodePath }}"]
+
+  env:
+    # The JVM sizes its heap from the container limit, but only if it can see it.
+    # Without MaxRAMPercentage a 1Gi limit gets a 256Mi heap and the job OOMs at 25%
+    # utilisation, which is a confusing way to discover a default.
+    - name: JAVA_TOOL_OPTIONS
+      value: "-XX:MaxRAMPercentage=75 -XX:+UseSerialGC -Djava.io.tmpdir=/tmp"
+
+  example: |
+    // A single source file, run directly — no build step, which is what the java runtime is for.
+    void main() {
+        var date = System.getenv().getOrDefault("KROW_PARAM_REPORT_DATE", "yesterday");
+        System.out.println("building the report for " + date);
+    }
+
+  parameters:
+    style: env
+    envPrefix: KROW_PARAM_
+
+  # No dependencies block: see the header. Maven and Gradle resolution is a build.
+
+  logs:
+    format: plain
+    levelPattern: '\b(TRACE|DEBUG|INFO|WARN|ERROR|FATAL)\b'
+
+  security:
+    runAsUser: 65532
+    runAsGroup: 65532
+    fsGroup: 65532
+    writableDirs:
+      # javac writes class files next to the source in single-file mode; the code
+      # mount is read-only, so the JVM needs a real temp dir it can use instead.
+      - /tmp
+
+  detection:
+    - kind: file
+      pattern: pom.xml
+      reason: pom.xml found — note that krow runs single-file sources and does not build a Maven project
+      weight: 40
+    - kind: extension
+      pattern: .java
+      reason: the snippet filename ends in .java
+      weight: 80

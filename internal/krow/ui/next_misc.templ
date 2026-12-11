@@ -1,0 +1,145 @@
+package ui
+
+// NextConfirmPage is the guard's interstitial in the modern skin. As in ConfirmPage, the way out is a
+// link and comes first, and the way through is a real form that needs no script.
+templ NextConfirmPage(nav Nav, v ConfirmView) {
+	@NextLayout(nav) {
+		@card("max-w-md p-5") {
+			<div class="mb-4 flex items-start gap-2">
+				<h1 class="min-w-0 flex-1 text-[17px] font-semibold">{ v.Question }</h1>
+				if v.Consequence != "" {
+					<span class="mt-0.5 cursor-help text-ink-3 hover:text-ink-2" title={ v.Consequence } aria-label={ v.Consequence }>
+						@icon("info", "size-4")
+					</span>
+				}
+			</div>
+			<form class="grid gap-4" method="post" action={ templ.SafeURL(v.Path) }>
+				@csrf(nav.CSRF)
+				if v.Token != "" {
+					<input type="hidden" name="confirm_token" value={ v.Token }/>
+				}
+				if v.TypeName != "" {
+					<label class="grid gap-1.5">
+						<span class="text-[13px] font-medium">Type <span class="font-mono">{ v.TypeName }</span> to confirm</span>
+						<input class={ invInputClass(v.Mistyped) + " font-mono" } type="text" name="confirm_name" autocomplete="off" required/>
+						if v.Mistyped {
+							<span class="text-[12.5px] text-fail">That is not the name.</span>
+						}
+					</label>
+				}
+				for _, f := range v.Fields {
+					<input type="hidden" name={ f.Name } value={ f.Value }/>
+				}
+				<div class="flex items-center justify-end gap-2">
+					<a class={ btnClass("secondary") } href={ templ.SafeURL(v.Back) }>Cancel</a>
+					if v.TypeName != "" {
+						<button class={ btnClass("danger") } type="submit">{ v.Action }</button>
+					} else {
+						<button class={ btnClass("primary") } type="submit">{ v.Action }</button>
+					}
+				</div>
+			</form>
+		}
+	}
+}
+
+// NextQuickRunPage is the one-screen launch from a repository: same fields and fragment target as
+// QuickRunPage, the field notes in tooltips.
+templ NextQuickRunPage(nav Nav, v QuickRunView) {
+	@NextLayout(nav) {
+		<div class="mb-4 flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+			<div class="min-w-0">
+				<h1 class="truncate text-[22px] font-semibold tracking-tight sm:text-2xl">{ v.Project.Label }</h1>
+				<div class="mt-0.5 truncate font-mono text-[12.5px] text-ink-3" title={ v.Project.URL }>{ v.Project.URL }</div>
+			</div>
+			<div class="flex flex-wrap items-center gap-2">
+				@btnSecondary(v.FullForm, "Full template form", "")
+			</div>
+		</div>
+		@notice(v.Notice, v.NoticeKind)
+		for _, message := range v.General {
+			@notice(message, "warn")
+		}
+		if v.Job.ID != "" {
+			<p class="mb-4 text-[13.5px]">
+				<a class="font-semibold text-accent hover:underline" href={ templ.SafeURL(jobURL(v.Job.Name)) }>{ v.Job.Name }</a>
+			</p>
+		}
+		@card("max-w-3xl") {
+			<form class="grid gap-4 p-5" method="post" action={ templ.SafeURL(v.Action) } title="Saves an on-demand template named after the repository and the entrypoint, and launches it">
+				@csrf(nav.CSRF)
+				@invField("Entrypoint", "krow never contacts the forge: type the path, relative to "+v.PathLabel()+".", v.EntrypointErr) {
+					<input class={ invInputClass(v.EntrypointErr != "") + " font-mono" } type="text" name="gitEntrypoint" list="quickrun-entrypoints" value={ v.Input.Entrypoint } placeholder="site.yml" autocomplete="off"/>
+					<datalist id="quickrun-entrypoints">
+						for _, suggestion := range v.Suggestions {
+							<option value={ suggestion }></option>
+						}
+					</datalist>
+				}
+				@invField("Clone credential", "", v.GitCredentialErr) {
+					<select class={ invInputClass(v.GitCredentialErr != "") } name="gitCredentialRef">
+						@option("", "None — public repository", v.Input.GitCredentialRef == "")
+						for _, c := range v.GitCredentials {
+							@option(c.Name, c.Label, c.Name == v.Input.GitCredentialRef)
+						}
+						if v.GitCredentialGone {
+							@option(v.Input.GitCredentialRef, v.Input.GitCredentialRef+" (not in the library)", true)
+						}
+					</select>
+				}
+				@invField("Runtime", "", v.RuntimeErr) {
+					<select
+						class={ invInputClass(v.RuntimeErr != "") }
+						name="runtimeRef"
+						hx-get={ v.Action }
+						hx-trigger="change"
+						hx-include="closest form"
+						hx-params="not csrf_token"
+						hx-target="#quickrun-runtime"
+						hx-swap="innerHTML"
+					>
+						for _, rt := range v.Runtimes {
+							@option(rt.Name, rt.Label, rt.Name == v.Input.RuntimeRef)
+						}
+					</select>
+				}
+				<div id="quickrun-runtime" class="grid gap-4">
+					@NextQuickRunRuntimeFields(v)
+				</div>
+				<div>
+					<button class={ btnClass("primary") } type="submit">
+						@icon("rocket", "size-4")
+						Run
+					</button>
+				</div>
+			</form>
+		}
+	}
+}
+
+// NextQuickRunRuntimeFields is the part that depends on the runtime, also the fragment.
+templ NextQuickRunRuntimeFields(v QuickRunView) {
+	if v.TakesInventory {
+		@invField("Inventory", "", v.InventoryErr) {
+			<select class={ invInputClass(v.InventoryErr != "") } name="inventoryRef">
+				@option("", "Pick an inventory", v.Input.InventoryRef == "")
+				for _, inv := range v.Inventories {
+					@option(inv.Name, inv.Label, inv.Name == v.Input.InventoryRef)
+				}
+			</select>
+			if len(v.Inventories) == 0 && v.InventoryErr == "" {
+				<span class="text-[12.5px] text-warn">No inventory</span>
+			}
+		}
+	}
+	for _, b := range v.Bindings {
+		@invField(b.Label, b.Description, b.Err) {
+			<select class={ invInputClass(b.Err != "") } name={ "credential." + b.Contribution }>
+				@option("", "None", b.CredentialRef == "")
+				for _, c := range b.Choices {
+					@option(c.Name, c.Label, c.Name == b.CredentialRef)
+				}
+			</select>
+		}
+	}
+}

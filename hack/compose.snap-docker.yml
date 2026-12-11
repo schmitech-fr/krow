@@ -1,0 +1,9 @@
+# Used by hack/local-ci.py only, and only when docker is the snap package.
+#
+# The snap's AppArmor confinement refuses to exec a binary under no-new-privileges: the container
+# exits with "exec /krow: operation not permitted" before krow runs a line. That is the host, not
+# the image — the same image starts under the flag on any other docker — so the local run drops the
+# one option and keeps every other restriction (read-only root, every capability dropped, non-root).
+services:
+  krow:
+    security_opt: !reset []

@@ -1,0 +1,42 @@
+# --- Go build artifacts (binaries are built to a local temp dir, never from the NAS) ---
+*.exe
+*.test
+# Root-anchored, and it has to be: a bare `krow` is a pattern git also applies to
+# *directories*, so it silently excluded cmd/krow/ and internal/krow/ — most of the
+# source tree. The leading slash confines it to the built binary at the repo root.
+/krow
+bin/
+
+# --- Local archive data (SQLite meta.db + per-day log shards) ---
+data/
+*.db
+*.db-wal
+*.db-shm
+
+# --- Local env & secrets ---
+.env
+.env.*
+!.env.example
+
+# --- A kubeconfig must never be committed: production is in-cluster only ---
+kubeconfig
+kubeconfig.yaml
+*.kubeconfig
+
+# --- Coverage profiles, written by the floor check in CI and by anyone running it locally ---
+cover.out
+cover.raw
+coverage.html
+
+# --- OS / editor noise ---
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/
+
+# --- The demo's local archive when it falls back out of a container ---
+# `go run ./cmd/krow --demo` keeps its database in the OS temp directory (SQLite's WAL
+# index cannot live on a network share), but an explicit --data-dir in the tree should
+# not be committed either.
+.krow-data/

@@ -1,0 +1,297 @@
+# The minimal RBAC, as one page. Templated from deploy/rbac.yaml.
+#
+# What krow CAN do, and only in the jobs namespace:
+#   - create/patch/delete CronJobs, Jobs, ConfigMaps, NetworkPolicies,
+#     ServiceAccounts (the objects it compiles)
+#   - read Pods and their logs (the archive)
+#   - list Secrets by metadata only (existence checks)
+#
+# What krow CANNOT do, and this is the part worth reading:
+#   - no verbs on rbac.authorization.k8s.io at all. It can create a
+#     ServiceAccount but can never grant it anything, so there is no
+#     escalation path from "krow creates an identity" to "that identity has
+#     permissions".
+#   - no get/read on Secrets. The metadata-only client returns
+#     PartialObjectMetadata, whose Go type has no Data field. Note honestly
+#     that RBAC cannot express "metadata only" — `list` on secrets does allow
+#     reading values over the wire. The guarantee is enforced by the client and
+#     the type system, and this comment is here so nobody believes the Role
+#     alone is what stops it.
+#   - no pods/exec, pods/attach or pods/portforward. It cannot get a shell in
+#     a workload it created.
+#   - no Deployments, StatefulSets or DaemonSets. It cannot create anything
+#     that outlives a job.
+#   - nothing cluster-scoped. No ClusterRole, no ClusterRoleBinding.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "krow.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "krow.labels" . | nindent 4 }}
+{{- if and .Values.retention.enabled (gt (int .Values.retention.logDays) 0) }}
+---
+# The retention pass's identity: no Role, no RoleBinding, no token.
+#
+# It exists precisely so that retention does not run as krow. The pass talks to a volume and
+# never to the apiserver, so an identity with nothing bound to it is not a shortcut — it is
+# the accurate description of what the pass needs, and it means a bug in the deletion path
+# cannot reach a CronJob or a Secret.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "krow.fullname" . }}-retention
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "krow.labels" . | nindent 4 }}
+    app.kubernetes.io/component: retention
+automountServiceAccountToken: false
+{{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "krow.fullname" . }}
+  namespace: {{ include "krow.jobsNamespace" . }}
+  labels:
+    {{- include "krow.labels" . | nindent 4 }}
+rules:
+  # The workloads it compiles. No `deletecollection`: removing many objects at
+  # once is never something the product needs and is a wide blast radius.
+  - apiGroups: ["batch"]
+    resources: ["cronjobs", "jobs"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+
+  # Snippets and parameter values. Content-addressed and immutable, so update
+  # is not needed — but patch is, for the ownership labels on re-apply.
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["get", "list", "watch", "create", "patch", "delete"]
+
+  # The restrictive default policy on every emitted workload.
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["networkpolicies"]
+    verbs: ["get", "list", "watch", "create", "patch", "delete"]
+
+  # The identity emitted workloads run as. Creating one is safe precisely
+  # because krow has no RBAC verbs: it cannot bind a Role to it.
+  - apiGroups: [""]
+    resources: ["serviceaccounts"]
+    # create, never patch. krow makes sure a job's identity exists and has no opinion about it
+    # beyond that; `patch` would let it modify an account a platform team owns, and it was only
+    # ever here because the apply path used server-side apply on this object. It no longer does —
+    # see apply.Cluster.ensureServiceAccount, and the conflict it used to cause with this chart.
+    verbs: ["get", "list", "watch", "create"]
+
+  # The archive. `watch` is how capture stays event-driven rather than polled;
+  # pods/log is the output itself.
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+
+  # Secret existence checks, for the "a referenced Secret disappeared" badge.
+  #
+  # `list` is required and is not a small grant: a Kubernetes list returns whole objects,
+  # data included, so this permits reading every Secret value in the namespace. Omitting
+  # `get` does not change that, and RBAC offers no verb meaning "metadata only" — which
+  # is why the no-read-back guarantee is enforced in the code (the metadata-only client,
+  # whose PartialObjectMetadata has no Data field, plus a test that fails the build if
+  # typed Secret handling appears outside internal/krow/secretwrite) and must not be
+  # claimed from this file.
+  {{- if .Values.secrets.allowCreation }}
+  # Plus `create`, because secrets.allowCreation is on. What is absent here *is* an RBAC
+  # guarantee, and a narrower one: no update, no patch, no delete. krow can write a Secret
+  # it does not already own and can never modify or remove one afterwards, which is what
+  # makes "forwards one, once" true rather than merely intended.
+  - apiGroups: [""]
+    resources: ["secrets"]
+    {{- if .Values.secrets.allowDeletion }}
+    # Plus `deletecollection`, because secrets.allowDeletion is on — and it weakens the guarantee
+    # stated just above, which is why it is a separate switch that defaults to off.
+    #
+    # `deletecollection` and deliberately not `delete`. krow addresses the Secret by label selector
+    # so the apiserver only ever removes an object carrying krow's own managed-by label; it never
+    # reads one, which is what keeps internal/krow/secretwrite write-only. Plain `delete` would let
+    # it remove any Secret by name, which is a wider permission for a narrower capability.
+    #
+    # What this costs, stated plainly: a compromised krow can destroy the credentials it created.
+    # It still cannot read or modify them. What it buys: forgetting a credential also removes its
+    # Secret — and without it, deleting one leaves an object whose derived name can never be
+    # registered again, so a credential you delete is a credential you cannot recreate.
+    verbs: ["list", "watch", "create", "deletecollection"]
+    {{- else }}
+    verbs: ["list", "watch", "create"]
+    {{- end }}
+  {{- else }}
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["list", "watch"]
+  {{- end }}
+
+  # Events, for explaining why a pod never started (ImagePullBackOff,
+  # CreateContainerConfigError — the visible symptom of a deleted Secret).
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["get", "list", "watch"]
+
+  # PVC reads, to validate a dependency cache claim exists and is
+  # ReadWriteMany before emitting a definition that would hang on attach.
+  - apiGroups: [""]
+    resources: ["persistentvolumeclaims"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "krow.fullname" . }}
+  namespace: {{ include "krow.jobsNamespace" . }}
+  labels:
+    {{- include "krow.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "krow.fullname" . }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "krow.fullname" . }}
+    # The subject lives in the release namespace; the Role and binding live in
+    # the jobs namespace. That is the point of the split.
+    namespace: {{ .Release.Namespace }}
+{{- if .Values.crd.enabled }}
+---
+# The GitOps door: Project and Inventory custom resources — the repositories and the fleets.
+#
+# A second Role, in the *release* namespace rather than the jobs one, and that is the whole
+# arrangement rather than an accident of where the objects live. A repository or a fleet is declared;
+# a Job is run. Keeping them in different namespaces means "who may declare one" and "what a job may
+# touch" are two separate grants.
+#
+# Read-only on the resources themselves, plus the status subresource. krow never creates or deletes a
+# Project or an Inventory: Argo CD (or a pipeline, or a person) owns the spec; krow owns nothing but
+# the status.
+#
+# Job templates and runtimes are not here. Their CRDs (definitions, runtimes) were removed on
+# 2026-11-17: templates are authored on the screen, runtimes come from catalog.runtimes. The Role keeps
+# its name so that an upgrade edits it in place rather than replacing it.
+#
+# `crd.authoring` used to let the screens write the specs. It was removed: two writers for one object
+# is a fight krow could not detect. The value is ignored if still set (see NOTES.txt).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "krow.fullname" . }}-definitions
+  namespace: {{ .Values.crd.namespace | default .Release.Namespace }}
+  labels:
+    {{- include "krow.labels" . | nindent 4 }}
+rules:
+  # A Credential is deliberately absent from this Role. One *is* a Secret krow created, so a CR would
+  # have to name that Secret or carry its value, and both are refused by construction — GitOps over
+  # credentials belongs to External Secrets or Sealed Secrets, beside krow.
+  - apiGroups: ["krow.dev"]
+    resources: ["inventories", "projects"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["krow.dev"]
+    resources: ["inventories/status", "projects/status"]
+    # The one thing krow writes. A subresource, so a controller reconciling the spec and krow
+    # reporting on it are two endpoints with two resourceVersions — without that split, every status
+    # write would look to Argo CD like drift it should revert. `update` and not `patch`: both
+    # reconcilers call `UpdateStatus`.
+    verbs: ["get", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "krow.fullname" . }}-definitions
+  namespace: {{ .Values.crd.namespace | default .Release.Namespace }}
+  labels:
+    {{- include "krow.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "krow.fullname" . }}-definitions
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "krow.fullname" . }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}
+{{- $a := .Values.arc | default dict }}
+{{- if $a.enabled }}
+---
+# What krow may do in ARC's namespace: read. Nothing else, and that is the whole point.
+#
+# krow does not run self-hosted runners. ARC does, and it does not keep run history or logs — so
+# krow watches the pods ARC creates and archives them, which is the one thing it adds. Every verb
+# here exists because the archiving watcher makes exactly that call, and there is no create,
+# update, patch or delete on anything: krow is a reader in this namespace, so a compromise of the
+# product cannot reach into the namespace running a pull request's code, and it cannot forge
+# history there either.
+#
+# The verbs are read beside the methods, which is the rule this chart has already paid for once —
+# configmaps are granted create/patch/delete and not `update`, and a mirror that called Update was
+# refused on every save, logged and swallowed:
+#
+#   pods       list + watch   the archiving informer, and nothing else. `get` is deliberately
+#                             absent: production code never calls Pods().Get — a single-object read
+#                             is answered from the informer's cache — so granting it would widen
+#                             the Role for a call that does not exist. Add it only together with
+#                             the code that makes it.
+#   pods/log   get            watch.logs calls Pods().GetLogs, which is a `get` on the log
+#                             subresource. Without it the runs are archived with empty output and
+#                             the only sign is an RBAC line in krow's log.
+#
+# No `events`: explaining a pod that never started is ARC's business, not krow's, and the answer
+# lives on its AutoscalingRunnerSet.
+#
+# NO `ephemeralrunners` EITHER, and it is worth saying why the obvious next rule is not here.
+# ARC's EphemeralRunner is named after the pod and carries the run's repository, workflow run id
+# and job display name — everything needed to link an archived run to its Actions run page, with a
+# single `get` on a name krow already knows. It was written, tested and then removed: at the 0.12.1
+# this chart vendors, the controller also writes GitHub's just-in-time runner config to
+# `status.runnerJITConfig` and builds the runner's Secret *from that field*, so the CR is the
+# primary copy of a live credential and the Secret is the derivative. RBAC cannot grant a subset of
+# an object — the status subresource is not a separate read and a plain GET returns the whole thing
+# — so there is no version of that rule which does not hand krow a credential, and "krow never
+# stores or reads a secret value" is the one invariant that does not get an exception for a link.
+# The link is repository-level instead and needs no cluster read at all: see -arc-repositories on
+# the Deployment, which the chart derives from values it already holds.
+#
+# `arc` is a new top-level key, hence `default dict` — see the note at the top of
+# arc-namespace.yaml for what `helm upgrade --reuse-values` does to one.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "krow.fullname" . }}-arc
+  namespace: {{ include "krow.arcNamespace" . }}
+  labels:
+    {{- include "krow.labels" . | nindent 4 }}
+    app.kubernetes.io/component: arc
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["list", "watch"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "krow.fullname" . }}-arc
+  namespace: {{ include "krow.arcNamespace" . }}
+  labels:
+    {{- include "krow.labels" . | nindent 4 }}
+    app.kubernetes.io/component: arc
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "krow.fullname" . }}-arc
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "krow.fullname" . }}
+    # krow's identity stays in the release namespace; only the grant crosses.
+    namespace: {{ .Release.Namespace }}
+{{- end }}

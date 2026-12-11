@@ -1,0 +1,47 @@
+name: Feature request
+description: Propose something the product should do.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Before writing: the product has a test every feature has to pass, and a list of
+        things it deliberately refuses to be. Both are in the
+        [README](../blob/main/README.md#the-test-every-feature-has-to-pass). A proposal
+        that adds a scheduler, a queue, a retry loop, a timer or a dependency graph will be
+        declined however well it is argued — those are Kubernetes' job, and having them is
+        why the tools this replaces need a database and an operator on call.
+
+        That is not meant to discourage the request. It is meant to save you writing it out
+        in detail before finding out.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: >
+        What are you trying to do, and what happens now? Describe the situation rather than
+        the feature — the best outcome is often a different solution to the same problem.
+    validations:
+      required: true
+
+  - type: textarea
+    id: gate
+    attributes:
+      label: "The gate: if krow were switched off, would this behaviour have to keep working?"
+      description: >
+        **Yes** → it belongs to Kubernetes, and the product's job is to expose it as a
+        manifest field rather than implement it. **No** → it is product behaviour, and the
+        question becomes whether it needs to store anything on the critical path of a
+        running job. Answer it either way; getting this wrong is the most common reason a
+        proposal does not fit.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What you considered instead
+      description: Including doing it outside krow.
+    validations:
+      required: false

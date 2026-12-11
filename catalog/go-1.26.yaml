@@ -1,0 +1,110 @@
+# Runtime catalog entry. Data, not code.
+#
+# Go is the awkward one, and it is here precisely because it is: `go run` compiles
+# before it executes, which needs a writable build cache and a writable GOPATH on a
+# read-only root filesystem. Those are declared below rather than hard-coded in the
+# emitter — which is the claim this file tests.
+#
+# Digest resolved from docker.io/library/golang:1.26-bookworm on 2026-07-25.
+apiVersion: krow.dev/v1alpha1
+kind: Runtime
+metadata:
+  name: go-1.26
+  displayName: Go 1.26
+  language: go
+  version: "1.26"
+  icon: "Go"
+  color: "#00add8"
+
+spec:
+  image:
+    repository: docker.io/library/golang
+    tag: 1.26-bookworm
+    digest: sha256:5de7c99eb78ca5e515a4c340235d0955ec5964a5071c492c15503d7c267da473
+
+  workingDir: /workspace
+  codeMountPath: /krow/code
+  fileExtension: .go
+
+  command: ["go", "run"]
+  argsTemplate: ["{{ .CodePath }}"]
+
+  env:
+    # Every one of these exists because the root filesystem is read-only. Without
+    # them `go run` fails with a permission error inside the toolchain, which is a
+    # confusing way to learn that a security control is doing its job.
+    - name: GOCACHE
+      value: /tmp/go-build
+    - name: GOMODCACHE
+      value: /deps/pkg/mod
+    - name: GOPATH
+      value: /deps
+    - name: GOFLAGS
+      value: -mod=mod
+    # No telemetry from a batch job under a deny-all NetworkPolicy: it would only
+    # produce a failed connection on every run.
+    - name: GOTELEMETRY
+      value: "off"
+
+  example: |
+    package main
+
+    import (
+        "fmt"
+        "os"
+    )
+
+    func main() {
+        date := os.Getenv("KROW_PARAM_REPORT_DATE")
+        if date == "" {
+            date = "yesterday"
+        }
+        fmt.Println("building the report for " + date)
+    }
+
+  parameters:
+    style: env
+    envPrefix: KROW_PARAM_
+
+  dependencies:
+    manager: go
+    image:
+      repository: docker.io/library/golang
+      tag: 1.26-bookworm
+      digest: sha256:5de7c99eb78ca5e515a4c340235d0955ec5964a5071c492c15503d7c267da473
+    # `go mod download` on explicit module paths. Requirements are argv elements,
+    # so a version is written module@version exactly as the toolchain expects.
+    installCommand:
+      - go
+      - mod
+      - download
+      - -x
+    targetDir: /deps
+    cacheDir: /cache/gomod
+    # No injectEnv: spec.env above already sets GOMODCACHE to this targetDir, for every
+    # run rather than only for one with declared requirements. Repeating it here was not
+    # belt and braces — the two lists are concatenated onto the main container, and
+    # Kubernetes merges env by name, so the apiserver refused the whole CronJob with
+    # "duplicate entries for key [name=GOMODCACHE]". The loader now rejects the overlap.
+
+  logs:
+    format: plain
+    levelPattern: '^(DEBUG|INFO|WARN|ERROR)\b'
+
+  security:
+    runAsUser: 65532
+    runAsGroup: 65532
+    fsGroup: 65532
+    writableDirs:
+      - /tmp
+      - /tmp/go-build
+
+  detection:
+    - kind: file
+      pattern: go.mod
+      reason: go.mod found at the repository root
+      weight: 95
+    - kind: extension
+      pattern: .go
+      reason: the snippet filename ends in .go
+      weight: 60

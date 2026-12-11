@@ -1,0 +1,233 @@
+package ui
+
+import (
+	"strconv"
+
+	"krow/internal/krow/model"
+)
+
+// placementFields is where the pod may run: node selector, tolerations, required node affinity
+// (model.PlacementSpec). Three tables of repeatable rows, the Inputs step's pattern: they start empty,
+// grow by their Add button, and hide while they hold no row (not-has-[td]).
+//
+// Labels and values only. The one fact an author needs and cannot guess — that the control plane's
+// taint is refused — arrives as the row's error when it applies, not as a paragraph on every form.
+templ placementFields(f Form) {
+	<div class="placement grid gap-4">
+		<span class="text-[13px] font-medium" title="Copied onto the pod: the scheduler decides, krow never looks at a node.">Placement</span>
+		<div class="grid gap-2">
+			<span class="text-[12.5px] text-ink-2">Node selector</span>
+			<div class="overflow-x-auto not-has-[td]:hidden">
+				<table class="w-full min-w-[480px] table-fixed border-separate border-spacing-y-1 text-left">
+					<thead>
+						<tr class="text-[11.5px] uppercase tracking-wider text-ink-3">
+							<th class="w-[50%] pb-1 font-medium">Label</th>
+							<th class="pb-1 font-medium">Value</th>
+							<th class="w-10"></th>
+						</tr>
+					</thead>
+					<tbody id="selector-rows">
+						for i, r := range f.Selectors {
+							@SelectorRowTR(r, f.PlacementRowErr("nodeSelector", i), false)
+						}
+					</tbody>
+				</table>
+			</div>
+			<div>
+				@nfAddRow("/form/rows/selector", "#selector-rows", "Add a label")
+			</div>
+		</div>
+		<div class="grid gap-2">
+			<span class="text-[12.5px] text-ink-2">Tolerations</span>
+			<div class="overflow-x-auto not-has-[td]:hidden">
+				<table class="w-full min-w-[720px] table-fixed border-separate border-spacing-y-1 text-left">
+					<thead>
+						<tr class="text-[11.5px] uppercase tracking-wider text-ink-3">
+							<th class="w-[34%] pb-1 font-medium">Taint</th>
+							<th class="w-[14%] pb-1 font-medium">Operator</th>
+							<th class="w-[16%] pb-1 font-medium">Value</th>
+							<th class="w-[18%] pb-1 font-medium">Effect</th>
+							<th class="pb-1 font-medium">
+								<span class="inline-flex items-center gap-1" title="NoExecute only. Empty: tolerated for ever.">
+									Seconds
+									@icon("info", "size-3.5")
+								</span>
+							</th>
+							<th class="w-10"></th>
+						</tr>
+					</thead>
+					<tbody id="toleration-rows">
+						for i, r := range f.Tolerations {
+							@TolerationRowTR(r, f.PlacementRowErr("tolerations", i), false)
+						}
+					</tbody>
+				</table>
+			</div>
+			<div>
+				@nfAddRow("/form/rows/toleration", "#toleration-rows", "Add a toleration")
+			</div>
+		</div>
+		<div class="grid gap-2">
+			<span class="text-[12.5px] text-ink-2">Node affinity</span>
+			<div class="overflow-x-auto not-has-[td]:hidden">
+				<table class="w-full min-w-[600px] table-fixed border-separate border-spacing-y-1 text-left">
+					<thead>
+						<tr class="text-[11.5px] uppercase tracking-wider text-ink-3">
+							<th class="w-[40%] pb-1 font-medium">Label</th>
+							<th class="w-[20%] pb-1 font-medium">Operator</th>
+							<th class="pb-1 font-medium">
+								<span class="inline-flex items-center gap-1" title="Comma-separated. All rows must hold.">
+									Values
+									@icon("info", "size-3.5")
+								</span>
+							</th>
+							<th class="w-10"></th>
+						</tr>
+					</thead>
+					<tbody id="affinity-rows">
+						for i, r := range f.Affinities {
+							@AffinityRowTR(r, f.PlacementRowErr("nodeAffinity", i), false)
+						}
+					</tbody>
+				</table>
+			</div>
+			<div>
+				@nfAddRow("/form/rows/affinity", "#affinity-rows", "Add a rule")
+			</div>
+		</div>
+	</div>
+}
+
+// Every column of every row is an enabled input or a select, so each row posts all of them and
+// positional pairing holds (docs/GOTCHAS.md). The row's error sits under its first cell.
+templ SelectorRowTR(r SelectorRow, err string, fresh bool) {
+	<tr>
+		<td class="pr-2 align-top">
+			<input class={ invInputClass(err != "") + " font-mono" } type="text" name="placement.selector.key" value={ r.Key } placeholder="kubernetes.io/os" aria-label="Label"/>
+			@placementErr(err)
+		</td>
+		<td class="pr-2 align-top"><input class={ invInputClass(false) + " font-mono" } type="text" name="placement.selector.value" value={ r.Value } placeholder="linux" aria-label="Value"/></td>
+		<td class="w-10 align-top">
+			@nfRowX()
+		</td>
+	</tr>
+}
+
+templ TolerationRowTR(r TolerationRow, err string, fresh bool) {
+	<tr>
+		<td class="pr-2 align-top">
+			<input class={ invInputClass(err != "") + " font-mono" } type="text" name="placement.toleration.key" value={ r.Key } placeholder="dedicated" aria-label="Taint"/>
+			@placementErr(err)
+		</td>
+		<td class="pr-2 align-top">
+			<select class={ invInputClass(false) } name="placement.toleration.operator" aria-label="Operator">
+				for _, op := range model.TolerationOperators {
+					@option(op, op, r.Operator == op || (r.Operator == "" && op == model.TolerationEqual))
+				}
+			</select>
+		</td>
+		<td class="pr-2 align-top"><input class={ invInputClass(false) + " font-mono" } type="text" name="placement.toleration.value" value={ r.Value } aria-label="Value"/></td>
+		<td class="pr-2 align-top">
+			<select class={ invInputClass(false) } name="placement.toleration.effect" aria-label="Effect">
+				for _, e := range model.TaintEffects {
+					@option(e, effectLabel(e), r.Effect == e)
+				}
+			</select>
+		</td>
+		<td class="pr-2 align-top"><input class={ invInputClass(false) + " font-mono" } type="text" inputmode="numeric" name="placement.toleration.seconds" value={ r.Seconds } aria-label="Seconds"/></td>
+		<td class="w-10 align-top">
+			@nfRowX()
+		</td>
+	</tr>
+}
+
+templ AffinityRowTR(r AffinityRow, err string, fresh bool) {
+	<tr>
+		<td class="pr-2 align-top">
+			<input class={ invInputClass(err != "") + " font-mono" } type="text" name="placement.affinity.key" value={ r.Key } placeholder="kubernetes.io/hostname" aria-label="Label"/>
+			@placementErr(err)
+		</td>
+		<td class="pr-2 align-top">
+			<select class={ invInputClass(false) } name="placement.affinity.operator" aria-label="Operator">
+				for _, op := range model.NodeOperators {
+					@option(op, op, r.Operator == op || (r.Operator == "" && op == model.NodeNotIn))
+				}
+			</select>
+		</td>
+		<td class="pr-2 align-top"><input class={ invInputClass(false) + " font-mono" } type="text" name="placement.affinity.values" value={ r.Values } placeholder="node-1, node-2" aria-label="Values"/></td>
+		<td class="w-10 align-top">
+			@nfRowX()
+		</td>
+	</tr>
+}
+
+templ placementErr(err string) {
+	if err != "" {
+		<span class="mt-1 block text-[12.5px] text-fail">{ err }</span>
+	}
+}
+
+// placementCard is the read-only rendering, for the template's detail page.
+templ placementCard(p model.PlacementSpec) {
+	if !p.IsZero() {
+		@card("") {
+			@cardHead("Placement", "") {
+				@infoTip("Copied onto the pod. The scheduler places it; krow never looks at a node.")
+			}
+			<ul class="divide-y divide-line px-5 py-1">
+				for _, l := range p.NodeSelector {
+					<li class="py-2.5">
+						@monoVal(l.Key + "=" + l.Value)
+					</li>
+				}
+				for _, t := range p.Tolerations {
+					<li class="py-2.5">
+						@monoVal(tolerationText(t))
+					</li>
+				}
+				for _, r := range p.NodeAffinity {
+					<li class="py-2.5">
+						@monoVal(affinityText(r))
+					</li>
+				}
+			</ul>
+		}
+	}
+}
+
+func effectLabel(e string) string {
+	if e == "" {
+		return "Any"
+	}
+	return e
+}
+
+func tolerationText(t model.Toleration) string {
+	s := "tolerates " + t.Key
+	if t.Key == "" {
+		s = "tolerates every taint"
+	}
+	if t.Operator == model.TolerationEqual || t.Operator == "" {
+		s += "=" + t.Value
+	}
+	if t.Effect != "" {
+		s += ":" + t.Effect
+	}
+	if t.TolerationSeconds != nil {
+		s += " for " + strconv.FormatInt(*t.TolerationSeconds, 10) + "s"
+	}
+	return s
+}
+
+func affinityText(r model.NodeSelectorRequirement) string {
+	s := r.Key + " " + r.Operator
+	for i, v := range r.Values {
+		if i == 0 {
+			s += " "
+		} else {
+			s += ", "
+		}
+		s += v
+	}
+	return s
+}

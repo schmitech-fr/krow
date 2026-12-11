@@ -1,0 +1,114 @@
+# Runtime catalog entry. Data, not code: adding a runtime is a new file here plus a
+# restart, never a change to the emitter. If the emitter ever needs to know which
+# runtime it is rendering, a field is missing from this schema.
+#
+# krow does not build or host images. This file points at an upstream image by
+# digest; the project owns these metadata and nothing else. The refresh mechanism
+# writes proposals into runtime_digest_proposal and never touches this file.
+#
+# Digest below was resolved from docker.io/library/python:3.12-slim on 2026-07-25.
+apiVersion: krow.dev/v1alpha1
+kind: Runtime
+metadata:
+  name: python-3.12
+  displayName: Python 3.12
+  language: python
+  version: "3.12"
+  icon: "Py"
+  color: "#3776ab"
+
+spec:
+  image:
+    repository: docker.io/library/python
+    # Tag is informational — it records which tag the digest was observed on, so the
+    # refresh job knows what to re-check. The emitter always writes repository@digest.
+    tag: 3.12-slim
+    digest: sha256:57cd7c3a7a273101a6485ba99423ee568157882804b1124b4dd04266317710de
+
+  workingDir: /workspace
+  codeMountPath: /krow/code
+  fileExtension: .py
+
+  command: ["python"]
+  argsTemplate: ["{{ .CodePath }}"]
+
+  env:
+    # The code mount is read-only, so bytecode writes would fail noisily on every
+    # import. Unbuffered because a killed job must not lose its last lines.
+    - name: PYTHONDONTWRITEBYTECODE
+      value: "1"
+    - name: PYTHONUNBUFFERED
+      value: "1"
+
+  example: |
+    import os
+
+    date = os.environ.get("KROW_PARAM_REPORT_DATE", "yesterday")
+    print(f"building the report for {date}", flush=True)
+    print("done", flush=True)
+
+  parameters:
+    style: env
+    envPrefix: KROW_PARAM_
+
+  dependencies:
+    manager: pip
+    # Same image here because python:3.12-slim ships pip. A distroless runtime
+    # (Chainguard, gcr.io/distroless/python3) ships no package manager and would
+    # name its -dev variant here instead — which is exactly why this is a separate
+    # field rather than an assumption.
+    image:
+      repository: docker.io/library/python
+      tag: 3.12-slim
+      digest: sha256:57cd7c3a7a273101a6485ba99423ee568157882804b1124b4dd04266317710de
+    installCommand:
+      - python
+      - -m
+      - pip
+      - install
+      - --no-input
+      - --disable-pip-version-check
+      - --target
+      - "{{ .DepsDir }}"
+    targetDir: /deps
+    cacheDir: /cache/pip
+    injectEnv:
+      - name: PYTHONPATH
+        value: /deps
+
+  logs:
+    format: plain
+    levelPattern: '^(DEBUG|INFO|WARNING|ERROR|CRITICAL)\b'
+
+  security:
+    runAsUser: 65532
+    runAsGroup: 65532
+    fsGroup: 65532
+    # readOnlyRootFilesystem is fixed on by the emitter, so anything the runtime
+    # writes to must be listed here and gets an emptyDir. pip needs a real TMPDIR.
+    writableDirs:
+      - /tmp
+
+  # Suggestive only. The UI pre-fills the runtime picker and shows the reason next
+  # to it; krow never selects a runtime silently.
+  detection:
+    - kind: file
+      pattern: .python-version
+      reason: .python-version found at the repository root
+      weight: 90
+    - kind: file
+      pattern: pyproject.toml
+      reason: pyproject.toml found at the repository root
+      weight: 70
+    - kind: file
+      pattern: requirements.txt
+      reason: requirements.txt found at the repository root
+      weight: 60
+    - kind: shebang
+      pattern: '^#!.*\bpython3?\b'
+      reason: the first line is a python shebang
+      weight: 80
+    - kind: extension
+      pattern: .py
+      reason: the snippet filename ends in .py
+      weight: 50

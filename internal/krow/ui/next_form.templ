@@ -1,0 +1,832 @@
+package ui
+
+// The template create and edit form in the modern skin. It renders the same Form as FormPage and
+// keeps every field name, every id an htmx target or editor.js looks for (codeedit, xbtn, qcard,
+// data-derive-from, data-example-for, #inventory-field, #git-source, #runtime-extras, #cron-preview,
+// #survey-options, #secret-section, the row bodies), and every hx- attribute. What changes is the
+// look, and that each paragraph of help is a tooltip on its field.
+//
+// Panes follow their radio with CSS alone (group-has on the form), as the classic form does, so the
+// form works with JavaScript off.
+templ NextFormPage(nav Nav, f Form) {
+	@NextLayout(nav) {
+		@pageHeader(f.Title(), "")
+		@notice(f.Notice, f.NoticeKind)
+		if f.Errors != nil {
+			@notice(errorSummary(f), "error")
+		}
+		<form class="group/form grid gap-4" method="post" action={ templ.SafeURL(f.Action) } data-dirty-watch>
+			@csrf(nav.CSRF)
+			if !f.IsNew {
+				<input type="hidden" name="generation" value={ itoa64(f.Generation) }/>
+			}
+			@nfStep("1", "Name", "name") {
+				<div class="grid gap-4 sm:grid-cols-2">
+					@nfText("Display name", "displayName", f.DisplayName, "Nightly report", "", f.Err("displayName"))
+					@invField("Name", "Lowercase letters, digits and dashes. Becomes part of every Kubernetes object; fixed once saved.", f.Err("name")) {
+						<input
+							class={ invInputClass(f.HasErr("name")) + " font-mono" }
+							type="text"
+							name="name"
+							value={ f.Name }
+							placeholder="weekly-cleanup"
+							spellcheck="false"
+							autocapitalize="none"
+							readonly?={ !f.IsNew }
+							if f.IsNew {
+								data-derive-from="displayName"
+							}
+						/>
+					}
+					if len(f.Organisations) > 0 {
+						if f.CanAssign {
+							@invField("Organisation", "Who may see this template: its members and administrators.", f.Err("organisation")) {
+								<select class={ invInputClass(f.HasErr("organisation")) } name="organisation" required>
+									<option value="" selected?={ f.Organisation == "" }>Choose one…</option>
+									for _, o := range f.Organisations {
+										@option(o.ID, o.Label, o.ID == f.Organisation)
+									}
+								</select>
+							}
+						} else {
+							<input type="hidden" name="organisation" value={ f.Organisation }/>
+							@invField("Organisation", "Owned by an organisation you are not a member of: kept as it is.", "") {
+								<span class="font-mono text-[13px] text-ink-2">{ f.OrganisationLabel() }</span>
+							}
+						}
+					}
+					@nfText("Description", "description", f.Description, "optional", "", f.Err("description"))
+					@nfText("Labels", "labels", f.Labels, "nightly, finance", "Comma-separated. Group and filter only.", f.Err("labels"))
+				</div>
+			}
+			@nfStep("2", "What runs", "code") {
+				<div class="grid gap-2 sm:grid-cols-3">
+					@nfChoice("codeKind", "code-snippet", "snippet", "Script", "Stored in the template, emitted as an immutable ConfigMap", f.CodeKind == "snippet")
+					@nfChoice("codeKind", "code-git", "git", "Git repository", "Cloned by an init container", f.CodeKind == "git")
+					@nfChoice("codeKind", "code-inimage", "in-image", "In the image", "Nothing is mounted: give the command", f.CodeKind == "in-image")
+				</div>
+				<div class="hidden gap-4 group-has-[#code-snippet:checked]/form:grid">
+					@nfText("Filename", "snippetFilename", f.SnippetFilename, "main.py", "The ConfigMap key and the file the runtime executes.", f.Err("code.snippet.filename"))
+					<div class="flex items-center justify-between gap-2">
+						<span class="flex items-center gap-1.5 text-[13px] font-medium">
+							Script
+							<span class="text-ink-3" title="Up to 900 KiB. Tab indents by two spaces; Escape then Tab leaves the field.">
+								@icon("info", "size-3.5")
+							</span>
+						</span>
+						@nfExampleButton("snippetContent", "ex-snippet", "Insert an example")
+					</div>
+					@nfCode("snippetContent", f.SnippetContent, 16, f.Err("code.snippet.content"))
+				</div>
+				<div class="hidden gap-4 group-has-[#code-git:checked]/form:grid" id="git-source">
+					@NextGitSourceFields(f)
+				</div>
+				<div class="grid gap-4 sm:grid-cols-2">
+					@nfArea("Command", "command", f.Command, 3, "One argv token per line. Required when the code is in the image. Never a shell string.", f.Err("command"))
+					@nfArea("Arguments", "args", f.Args, 3, "One token per line.", f.Err("args"))
+				</div>
+			}
+			@nfStep("3", "Runtime", "rt") {
+				// .step-rt is what the runtime select's hx-include gathers, the radios with it.
+				<div class="step-rt grid gap-4">
+					<div class="grid gap-2 sm:grid-cols-2">
+						@nfChoice("runtimeKind", "rt-catalog", "catalog", "From the catalog", "A language and version, pinned by digest", f.RuntimeKind != "custom-image")
+						@nfChoice("runtimeKind", "rt-custom", "custom-image", "Custom image", "Your own image, pinned by digest", f.RuntimeKind == "custom-image")
+					</div>
+					<div class="hidden group-has-[#rt-catalog:checked]/form:grid">
+						@invField("Runtime", "Image, interpreter and dependency manager, pinned by digest. A new one is a YAML file in the catalog.", f.Err("runtime.ref")) {
+							<select
+								class={ invInputClass(f.HasErr("runtime.ref")) }
+								name="runtimeRef"
+								hx-get="/form/runtime-extras"
+								hx-trigger="change"
+								hx-include="closest .step-rt"
+								hx-target="#runtime-extras"
+								hx-swap="innerHTML"
+							>
+								for _, opt := range f.RuntimeOptions {
+									<option
+										value={ opt.Name }
+										selected?={ opt.Name == f.RuntimeRef }
+										if opt.SupportsInventory {
+											data-inventory="1"
+										}
+									>
+										{ opt.Label }
+									</option>
+								}
+							</select>
+							if len(f.RuntimeOptions) == 0 {
+								<span class="text-[12.5px] text-fail">The catalog is empty</span>
+							}
+						}
+					</div>
+					<div class="hidden group-has-[#rt-custom:checked]/form:grid">
+						@nfText("Image", "customImage", f.CustomImage, "registry.example.com/tool@sha256:...", "Pinned by digest: a tag is refused.", f.Err("runtime.image"))
+					</div>
+					@nfArea("Packages", "requirements", f.Requirements, 4, "One per line, e.g. requests==2.32.3. Installed by an init container; also opens HTTPS (443) to public addresses for the whole pod.", f.Err("dependencies.requirements"))
+					<div id="inventory-field" data-shown-for="inventory">
+						@invField("Inventory", "Mounted at /krow/inventory/hosts and passed with -i, with its host keys. Opens SSH (22) to its addresses.", f.Err("inventoryRef")) {
+							<select class={ invInputClass(f.HasErr("inventoryRef")) } name="inventoryRef">
+								@option("", "No inventory", f.InventoryRef == "")
+								for _, inv := range f.Inventories {
+									@option(inv.Name, inv.Label, inv.Name == f.InventoryRef)
+								}
+							</select>
+							if len(f.Inventories) == 0 {
+								<span class="text-[12.5px] text-warn" title="A play with no inventory runs against an implicit localhost and reports success.">No inventory registered</span>
+							}
+						}
+					</div>
+					<div id="runtime-extras" class="grid gap-4">
+						@NextRuntimeExtras(f, false)
+					</div>
+				</div>
+			}
+			@nfStep("4", "When", "when") {
+				<div class="grid gap-2 sm:grid-cols-2">
+					@nfChoice("scheduleMode", "sched-ondemand", "on-demand", "On demand", "Launched by hand, a webhook or the API", f.ScheduleMode != "cron")
+					@nfChoice("scheduleMode", "sched-cron", "cron", "On a schedule", "One CronJob: Kubernetes fires it, with or without krow", f.ScheduleMode == "cron")
+				</div>
+				<div class="hidden gap-4 group-has-[#sched-cron:checked]/form:grid">
+					<div class="grid gap-4 sm:grid-cols-2">
+						@invField("Schedule", "Five fields, exactly as Kubernetes accepts them: minute, hour, day of month, month, day of week.", f.Err("schedule.cron")) {
+							<input
+								class={ invInputClass(f.HasErr("schedule.cron")) + " font-mono" }
+								type="text"
+								name="cron"
+								value={ f.Cron }
+								placeholder="0 3 * * *"
+								hx-get="/form/schedule-preview"
+								hx-trigger="keyup changed delay:400ms, change"
+								hx-include="[name='timeZone']"
+								hx-target="#cron-preview"
+								hx-swap="innerHTML"
+							/>
+						}
+						@invField("Time zone", "A zone, not an offset, so summer time is right.", f.Err("schedule.timeZone")) {
+							@nfTimeZoneSelect(f.TimeZone, f.HasErr("schedule.timeZone"), true)
+						}
+					</div>
+					<div id="cron-preview">
+						@NextCronPreview(f)
+					</div>
+					<div class="grid gap-4 sm:grid-cols-2">
+						@invField("If a run is still going", "Enforced by kube-controller-manager. Skip is the safe default.", f.Err("schedule.concurrencyPolicy")) {
+							<select class={ invInputClass(false) } name="concurrencyPolicy">
+								@option("Forbid", "Skip the new one", f.ConcurrencyPolicy != "Allow" && f.ConcurrencyPolicy != "Replace")
+								@option("Replace", "Kill the old one, start the new", f.ConcurrencyPolicy == "Replace")
+								@option("Allow", "Run both at once", f.ConcurrencyPolicy == "Allow")
+							</select>
+						}
+						@nfText("Starting deadline", "startingDeadline", f.StartingDeadline, "600", "Seconds a missed run may still start. Blank for no limit.", f.Err("schedule.startingDeadlineSeconds"))
+					</div>
+					if f.IsNew {
+						<label class="flex items-center gap-2 text-[13.5px]" title="Installed suspended: fires nothing until Enable. Launch still works.">
+							<input type="checkbox" class="size-4 accent-accent" name="suspend" value="1" checked?={ f.Suspend }/>
+							Create it disabled
+						</label>
+					} else if f.Suspend {
+						<input type="hidden" name="suspend" value="1"/>
+					}
+				</div>
+				@nfTriggerFields(f)
+			}
+			@nfStep("5", "Inputs", "inputs") {
+				<div class="grid gap-2" data-ansible-only>
+					<span class="text-[13px] font-medium" title="ansible-playbook --extra-vars, on every run, never asked at launch">Ansible variables</span>
+					<table class="w-full table-fixed border-separate border-spacing-y-1">
+						<thead class="sr-only"><tr><th>Name</th><th>Value</th><th></th><th></th></tr></thead>
+						<tbody id="avar-rows">
+							for _, a := range f.AnsibleVars {
+								@NextAnsibleVarRowTR(a)
+							}
+						</tbody>
+					</table>
+					<div>
+						@nfAddRow("/form/rows/avar", "#avar-rows", "Add an Ansible variable")
+					</div>
+				</div>
+				<div class="grid gap-2">
+					<span class="text-[13px] font-medium" title="Process environment of the container, on every run. Readable in the namespace: use a secret for anything that matters.">Environment variables</span>
+					<table class="w-full table-fixed border-separate border-spacing-y-1">
+						<thead class="sr-only"><tr><th>Name</th><th>Value</th><th></th><th></th></tr></thead>
+						<tbody id="env-rows">
+							for _, e := range f.Envs {
+								@NextEnvRowTR(e, false)
+							}
+						</tbody>
+					</table>
+					<div>
+						@nfAddRow("/form/rows/env", "#env-rows", "Add an environment variable")
+					</div>
+				</div>
+				<div class="grid gap-2">
+					<span class="text-[13px] font-medium" title="Pickers over the library: a template can reference a registered credential and nothing else. The kubelet resolves it; krow never reads a value.">Secrets</span>
+					<div id="secret-section" class="grid gap-2">
+						@NextSecretsSection(f)
+					</div>
+				</div>
+			}
+			@nfStep("6", "Survey", "survey") {
+				<span class="text-[13px] font-medium" title="Asked when somebody launches by hand. A scheduled run uses the defaults. Answers are readable in the namespace: inputs, not secrets.">Questions</span>
+				<div id="param-rows" class="grid gap-3">
+					for _, p := range f.Params {
+						@NextParamRowTR(p, false)
+					}
+				</div>
+				<div>
+					@nfAddRow("/form/rows/parameter", "#param-rows", "Add a question")
+				</div>
+				<div id="survey-options" class="grid gap-4">
+					@nfSurveyOptions(f)
+				</div>
+			}
+			<details class="step-adv group/adv rounded-xl border border-line bg-surface shadow-[0_1px_2px_rgb(0_0_0/0.04)]" open?={ f.AdvancedOpen() }>
+				<summary class="flex cursor-pointer items-center gap-3 px-5 py-3.5 text-[14px] font-semibold" title="Batch-job defaults apply until changed. All of it is Kubernetes doing the work.">
+					@icon("chevron", "size-4 text-ink-3 transition group-open/adv:rotate-90")
+					Advanced
+					<span class="text-[12.5px] font-normal text-ink-3">limits · network · placement · notifications</span>
+				</summary>
+				<div class="grid gap-4 border-t border-line p-5">
+					<div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+						@nfText("CPU request", "cpuRequest", f.CPURequest, "100m", "", f.Err("resources.cpuRequest"))
+						@nfText("CPU limit", "cpuLimit", f.CPULimit, "1", "", f.Err("resources.cpuLimit"))
+						@nfText("Memory request", "memoryRequest", f.MemoryRequest, "128Mi", "", f.Err("resources.memoryRequest"))
+						@nfText("Memory limit", "memoryLimit", f.MemoryLimit, "512Mi", "", f.Err("resources.memoryLimit"))
+					</div>
+					<div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+						@nfText("Retries", "backoffLimit", f.BackoffLimit, "0", "backoffLimit. Each retry is a fresh pod with its own row in the archive.", f.Err("execution.backoffLimit"))
+						@nfText("Timeout", "activeDeadline", f.ActiveDeadline, "3600", f.TimeoutHint(), f.Err("execution.activeDeadlineSeconds"))
+						@nfText("Keep finished pods for", "ttl", f.TTL, "86400", "Seconds, at least 120, or the pod may go before its output is archived.", f.Err("execution.ttlSecondsAfterFinished"))
+						<input type="hidden" name="serviceAccount" value={ f.ServiceAccount }/>
+						@invField("Runs as", "The ServiceAccount, chosen by an operator. Never krow's own.", f.Err("serviceAccountName")) {
+							<span class="flex h-9 items-center font-mono text-[13px] text-ink-2">{ firstNonEmpty(f.ServiceAccount, "krow-job-default") }</span>
+						}
+					</div>
+					<div class="grid gap-4 sm:grid-cols-2">
+						@invField("Outbound network", "DNS (53) is always allowed. HTTPS adds TCP 443 to public addresses, never the cluster or the metadata endpoint. Declared packages open 443 by themselves.", f.Err("network.egressMode")) {
+							<select class={ invInputClass(false) } name="egressMode">
+								@option("dns-only", "DNS only (default)", f.EgressMode == "dns-only" || f.EgressMode == "" || f.EgressMode == "deny-all")
+								@option("https", "DNS + HTTPS (443)", f.EgressMode == "https")
+								@option("allow-all", "Everything public", f.EgressMode == "allow-all")
+							</select>
+							if !f.NetworkPolicies {
+								<span class="w-fit" title="No NetworkPolicy is emitted on this instance: an administrator turns them on with --job-network-policies.">
+									@pill("recorded, not enforced", "warn")
+								</span>
+							}
+						}
+						@nfArea("Also allow these CIDRs", "allowCIDRs", f.AllowCIDRs, 3, "One CIDR per line, on top of the mode.", f.Err("network.allowCIDRs"))
+					</div>
+					@placementFields(f)
+					@nfNotifyFields(f)
+					@nfText("Cache PVC (preview)", "cacheClaim", f.CacheClaim, "pip-cache", "Preview: ReadWriteMany, no locking. Pair it with concurrencyPolicy Forbid. The claim must carry krow.dev/organisation=<this template's organisation id>.", f.Err("dependencies.cacheClaim"))
+				</div>
+			</details>
+			// The save bar: stuck to the bottom of the window so Save is always in reach, and louder once a
+			// field has changed (data-dirty on the form, set by editor.js, which also warns on leaving).
+			<div class="sticky bottom-0 z-30 -mx-4 flex items-center gap-2 border-t border-line bg-surface/95 px-4 py-3 backdrop-blur sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8">
+				<button class={ btnClass("primary") + " group-data-[dirty]/form:ring-4 group-data-[dirty]/form:ring-accent/30" } type="submit">{ f.Submit() }</button>
+				<a class={ btnClass("secondary") } href={ templ.SafeURL(nfBack(f)) } data-discard>
+					<span class="group-data-[dirty]/form:hidden">Cancel</span>
+					<span class="hidden group-data-[dirty]/form:inline">Discard</span>
+				</a>
+				<span class="hidden group-data-[dirty]/form:inline-flex">
+					@pill("unsaved", "warn")
+				</span>
+			</div>
+		</form>
+	}
+}
+
+// nfStep is one numbered section of the form.
+templ nfStep(number, title, key string) {
+	<section class={ "step-" + key, "rounded-xl border border-line bg-surface shadow-[0_1px_2px_rgb(0_0_0/0.04)]" }>
+		<header class="flex items-center gap-3 border-b border-line px-5 py-3.5">
+			<span class="grid size-6 place-items-center rounded-full bg-accent/10 text-[12px] font-semibold text-accent">{ number }</span>
+			<h2 class="text-[14px] font-semibold">{ title }</h2>
+		</header>
+		<div class="grid gap-4 p-5">
+			{ children... }
+		</div>
+	</section>
+}
+
+templ nfChoice(name, id, value, label, hint string, checked bool) {
+	<label class="flex cursor-pointer items-start gap-3 rounded-lg border border-line px-3.5 py-3 hover:border-line-strong has-[:checked]:border-accent has-[:checked]:bg-accent/5" title={ hint }>
+		<input class="mt-0.5 size-4 accent-accent" type="radio" id={ id } name={ name } value={ value } checked?={ checked }/>
+		<span class="text-[13.5px] font-medium">{ label }</span>
+	</label>
+}
+
+templ nfText(label, name, value, placeholder, hint, err string) {
+	@invField(label, hint, err) {
+		<input class={ invInputClass(err != "") } type="text" name={ name } value={ value } placeholder={ placeholder }/>
+	}
+}
+
+templ nfArea(label, name, value string, rows int, hint, err string) {
+	@invField(label, hint, err) {
+		<textarea class={ invAreaClass(err != "") } id={ name } name={ name } rows={ itoa(rows) } spellcheck="false">{ value }</textarea>
+	}
+}
+
+// nfCode is a code field: the codeedit class is what editor.js gives Tab-indentation to.
+templ nfCode(name, value string, rows int, err string) {
+	<div class="grid gap-1.5">
+		<textarea
+			class={ "codeedit", invAreaClass(err != "") }
+			id={ name }
+			name={ name }
+			rows={ itoa(rows) }
+			spellcheck="false"
+			autocapitalize="none"
+			autocomplete="off"
+			wrap="off"
+		>{ value }</textarea>
+		if err != "" {
+			<span class="text-[12.5px] text-fail">{ err }</span>
+		}
+	</div>
+}
+
+templ nfExampleButton(target, source, label string) {
+	<button type="button" class="text-[12.5px] font-medium text-accent hover:underline" data-example-for={ target } data-example-from={ source } hidden>
+		{ label }
+	</button>
+}
+
+templ nfAddRow(endpoint, target, label string) {
+	<button class={ btnClass("secondary") } type="button" hx-get={ endpoint } hx-target={ target } hx-swap="beforeend">
+		@icon("plus", "size-4 text-ink-2")
+		{ label }
+	</button>
+}
+
+// nfRowX removes its row, saved or just added: nothing is posted for it, so Save drops it, and Save
+// asks first on a template that exists. xbtn is editor.js's hook. Shown only with the script running;
+// without it, a row whose fields are cleared is dropped on save just the same.
+templ nfRowX() {
+	<button type="button" class="xbtn hidden size-9 place-items-center rounded-lg text-ink-3 hover:bg-sunken hover:text-fail [html[data-js]_&]:grid" title="Remove" aria-label="Remove">
+		@icon("trash", "size-4")
+	</button>
+}
+
+// nfMove moves a survey question up or down: the order of the questions is the order of the launch
+// prompt. qmove is editor.js's hook; script only, like the ×.
+templ nfMove(dir, ic, label string) {
+	<button type="button" class="qmove hidden size-9 place-items-center rounded-lg text-ink-3 hover:bg-sunken hover:text-ink [html[data-js]_&]:grid" data-dir={ dir } title={ label } aria-label={ label }>
+		@icon(ic, "size-4")
+	</button>
+}
+
+templ nfTimeZoneSelect(current string, bad bool, preview bool) {
+	<select
+		class={ invInputClass(bad) }
+		name="timeZone"
+		if preview {
+			hx-get="/form/schedule-preview"
+			hx-trigger="change"
+			hx-include="[name='cron']"
+			hx-target="#cron-preview"
+			hx-swap="innerHTML"
+		}
+	>
+		if current != "" && !knownTimeZone(current) {
+			@option(current, current + " (as saved)", true)
+		}
+		for _, g := range timeZoneGroups() {
+			<optgroup label={ g.Label }>
+				for _, z := range g.Zones {
+					@option(z, z, z == current || (current == "" && z == "UTC"))
+				}
+			</optgroup>
+		}
+	</select>
+}
+
+// nfLibraryEscape reloads the pickers after a registration made in another tab.
+templ nfLibraryEscape(what, href, target, reload, include string) {
+	<p class="flex flex-wrap items-center gap-x-1.5 text-[12.5px] text-ink-3">
+		<a class="text-accent hover:underline" href={ templ.SafeURL(href) } target="_blank" rel="noopener">{ "New " + what + " ↗" }</a>
+		·
+		<button class="text-accent hover:underline" type="button" hx-get={ reload } hx-include={ include } hx-target={ target } hx-swap="innerHTML">Reload</button>
+	</p>
+}
+
+// NextGitSourceFields is the git pane, also the /form/git-source fragment.
+templ NextGitSourceFields(f Form) {
+	<input type="hidden" name="gitProjectWas" value={ f.GitProjectRef }/>
+	if len(f.Library.Projects) == 0 {
+		<span class="text-[12.5px] text-warn" title="krow clones only repositories registered in the library: there is no field for a clone URL.">No repository registered</span>
+	} else {
+		<div class="grid gap-4 sm:grid-cols-2">
+			@invField("Repository", "Its URL, revision and credential come from the library entry.", f.Err("code.git.projectRef")) {
+				<select
+					class={ invInputClass(f.HasErr("code.git.projectRef")) }
+					name="gitProjectRef"
+					hx-get="/form/git-source"
+					hx-trigger="change"
+					hx-include="#git-source"
+					hx-target="#git-source"
+					hx-swap="innerHTML"
+				>
+					if f.GitProjectRef == "" {
+						@option("", "— choose a repository —", true)
+					}
+					for _, p := range f.Library.Projects {
+						@option(p.Name, p.Label, p.Name == f.GitProjectRef)
+					}
+				</select>
+			}
+			@invField("Credential", gitCredentialHint(f.Library), f.Err("code.git.credentialRef")) {
+				<select class={ invInputClass(f.HasErr("code.git.credentialRef")) } name="gitCredentialRef">
+					@option("", "None — public repository", f.GitCredentialRef == "")
+					for _, c := range f.Library.GitCredentials() {
+						@option(c.Name, c.Label+" ("+c.Type+")", c.Name == f.GitCredentialRef)
+					}
+				</select>
+			}
+		</div>
+		if f.GitProjectRef != "" {
+			@invField("Repository URL", "", "") {
+				<span class="break-all font-mono text-[13px] text-ink-2">{ f.GitURL }</span>
+			}
+		} else if f.GitURL != "" {
+			<span class="text-[12.5px] text-warn" title="Saving needs a repository chosen above: register this URL on the Repositories screen first.">
+				{ "Clones " + f.GitURL + ", not in the library" }
+			</span>
+		}
+		@nfGitRevisionFields(f)
+		<div class="grid gap-4 sm:grid-cols-3">
+			@nfText("Path in repository", "gitPath", f.GitPath, "jobs/etl", "Optional subdirectory to work in.", f.Err("code.git.path"))
+			@nfText("Entrypoint", "gitEntrypoint", f.GitEntrypoint, "main.py", "The file to run, relative to the path.", f.Err("code.git.entrypoint"))
+			@nfText("Clone depth", "gitDepth", f.GitDepth, "1", "1 for a pinned commit; 0 clones the whole history.", f.Err("code.git.depth"))
+		</div>
+		if f.GitCredentialRef != "" {
+			if c, ok := f.Library.Credential(f.GitCredentialRef); ok {
+				<span class="text-[12.5px] text-ink-3" title="krow stores the credential's name; the value goes from the API server to the kubelet.">
+					<span class="font-mono">{ c.SecretName }</span> → <span class="font-mono">{ gitCredentialMountPath() }</span>
+				</span>
+			}
+		}
+		if e := f.Err("code.git.credentialsSecret"); e != "" {
+			<span class="text-[12.5px] text-fail">{ e }</span>
+		}
+	}
+	@nfLibraryEscape("repository", "/repositories/new", "#git-source", "/form/git-source", "#git-source [name]")
+}
+
+// nfGitRevisionFields is follow-or-pin. The commit box shows only while Pin is checked (CSS, no
+// script), and posts either way: a hidden box submits nothing to lose, and a following save ignores it.
+templ nfGitRevisionFields(f Form) {
+	if f.GitProjectRef != "" {
+		<div class="group/pin grid gap-2">
+			<div class="flex flex-wrap gap-2">
+				if f.LibraryRevision() != "" {
+					@nfChoice("gitPin", "git-follow", "follow", "Follow repository ("+f.LibraryRevision()+")", "Moves with the repository: changing its revision re-applies this template.", f.GitFollows())
+				} else {
+					<label class="flex items-start gap-3 rounded-lg border border-line px-3.5 py-3 text-ink-3" title="The repository declares no revision.">
+						<input class="mt-0.5 size-4" type="radio" disabled/>
+						<span class="text-[13.5px] font-medium">Follow repository</span>
+					</label>
+				}
+				@nfChoice("gitPin", "git-pin", "pin", "Pin commit", "", !f.GitFollows() || f.LibraryRevision() == "")
+			</div>
+			if e := f.Err("code.git.pinned"); e != "" {
+				<span class="text-[12.5px] text-fail">{ e }</span>
+			}
+			<div class="hidden group-has-[#git-pin:checked]/pin:block">
+				@invField("Commit", "", f.Err("code.git.revision")) {
+					<input class={ invInputClass(f.HasErr("code.git.revision")) + " font-mono" } type="text" name="gitRevision" value={ f.GitPinnedRevision() } placeholder="9f2c1b..." spellcheck="false"/>
+				}
+			</div>
+		</div>
+	}
+}
+
+// NextCronPreview is the next runs of the schedule being typed, also its fragment.
+templ NextCronPreview(f Form) {
+	if len(f.SchedulePreview) > 0 {
+		<div class="flex flex-wrap items-center gap-1.5 text-[12.5px]" title={ f.ScheduleGap }>
+			<span class="text-ink-3">Next runs</span>
+			for _, t := range f.SchedulePreview {
+				@tag(t)
+			}
+		</div>
+	} else if f.Cron != "" {
+		<span class="text-[12.5px] text-fail">Not a schedule Kubernetes accepts</span>
+	}
+}
+
+// NextParamRowTR is one survey question, also the row fragment. qcard and xbtn are editor.js's hooks.
+templ NextParamRowTR(p ParamRow, fresh bool) {
+	<div class="qcard grid gap-3 rounded-lg border border-line p-4">
+		<div class="grid items-end gap-3 sm:grid-cols-[1fr_1fr_auto_auto_auto]">
+			@invField("Name", "Reaches the job as an environment variable, prefixed by the runtime.", "") {
+				<input class={ invInputClass(false) + " font-mono" } type="text" name="param.name" value={ p.Name } placeholder="REPORT_DATE"/>
+			}
+			@invField("Type", "Checked at launch: an int that is not a number is refused before a pod exists.", "") {
+				<select class={ invInputClass(false) } name="param.type">
+					@option("string", "string", p.Type == "string" || p.Type == "")
+					@option("int", "int", p.Type == "int")
+					@option("bool", "bool", p.Type == "bool")
+					@option("choice", "choice", p.Type == "choice")
+				</select>
+			}
+			@nfMove("up", "chevup", "Move up")
+			@nfMove("down", "chevdown", "Move down")
+			@nfRowX()
+		</div>
+		@invField("Question", "What the person launching reads next to the field.", "") {
+			<input class={ invInputClass(false) } type="text" name="param.description" value={ p.Description } placeholder="which day to reprocess, as YYYY-MM-DD"/>
+		}
+		<div class="grid gap-3 sm:grid-cols-3">
+			@invField("Choices", "Comma-separated, for the choice type.", "") {
+				<input class={ invInputClass(false) + " font-mono" } type="text" name="param.options" value={ p.Options } placeholder="daily, weekly, monthly"/>
+			}
+			@invField("Default", "Pre-filled at launch, and what a scheduled run uses.", "") {
+				<input class={ invInputClass(false) + " font-mono" } type="text" name="param.default" value={ p.Default } placeholder="daily"/>
+			}
+			@invField("Required", "Refuses a launch with an empty value. A scheduled run uses the default.", "") {
+				<select class={ invInputClass(false) } name="param.required">
+					@option("0", "optional", p.Required != "1")
+					@option("1", "required", p.Required == "1")
+				</select>
+			}
+		</div>
+	</div>
+}
+
+templ NextEnvRowTR(e EnvRow, fresh bool) {
+	<tr>
+		<td class="pr-2"><input class={ invInputClass(false) + " font-mono" } type="text" name="env.name" value={ e.Name } placeholder="LOG_LEVEL" aria-label="Name"/></td>
+		<td class="pr-2"><input class={ invInputClass(false) + " font-mono" } type="text" name="env.value" value={ e.Value } placeholder="info" aria-label="Value"/></td>
+		<td class="w-12">
+			@rowKind("env", "Environment variable")
+		</td>
+		<td class="w-10">
+			@nfRowX()
+		</td>
+	</tr>
+}
+
+// NextAnsibleVarRowTR is one fixed extra-var, also the row fragment.
+templ NextAnsibleVarRowTR(a EnvRow) {
+	<tr>
+		<td class="pr-2"><input class={ invInputClass(false) + " font-mono" } type="text" name="avar.name" value={ a.Name } placeholder="wg_endpoint" aria-label="Name"/></td>
+		<td class="pr-2"><input class={ invInputClass(false) + " font-mono" } type="text" name="avar.value" value={ a.Value } placeholder="vpn.example.org:51820" aria-label="Value"/></td>
+		<td class="w-12">
+			@rowKind("-e", "ansible-playbook --extra-vars")
+		</td>
+		<td class="w-10">
+			@nfRowX()
+		</td>
+	</tr>
+}
+
+// rowKind is the small badge that says what a row of variables becomes.
+templ rowKind(label, tip string) {
+	<span class="inline-flex h-5 items-center rounded bg-sunken px-1.5 font-mono text-[11px] text-ink-2" title={ tip }>{ label }</span>
+}
+
+// NextSecretsSection is the secrets table, also the /form/secrets fragment.
+templ NextSecretsSection(f Form) {
+	if len(f.Library.Credentials) == 0 {
+		<span class="text-[12.5px] text-warn" title="krow mounts only Secrets it registered: there is no field for a Secret name.">No credential registered</span>
+	} else {
+		<div class="overflow-x-auto">
+			<table class="w-full min-w-[720px] table-fixed border-separate border-spacing-y-1 text-left">
+				<thead>
+					<tr class="text-[11.5px] uppercase tracking-wider text-ink-3">
+						<th class="w-[18%] pb-1 font-medium">Label</th>
+						<th class="w-[24%] pb-1 font-medium">Credential</th>
+						<th class="w-[16%] pb-1 font-medium">Key</th>
+						<th class="w-[14%] pb-1 font-medium">As</th>
+						<th class="pb-1 font-medium">Variable or path</th>
+						<th class="w-10"></th>
+					</tr>
+				</thead>
+				<tbody id="secret-rows">
+					for _, s := range f.Secrets {
+						@NextSecretRowTR(s, f.Library, false)
+					}
+				</tbody>
+			</table>
+		</div>
+		<div>
+			@nfAddRow("/form/rows/secret", "#secret-rows", "Add a secret")
+		</div>
+	}
+	@nfLibraryEscape("credential", "/credentials/new", "#secret-section", "/form/secrets", "#secret-section [name]")
+}
+
+// NextSecretRowTR is one secret reference, also the row fragment that re-renders on a credential change.
+templ NextSecretRowTR(s SecretRow, lib LibraryOptions, fresh bool) {
+	<tr class="align-top">
+		<td class="pr-2">
+			if fresh {
+				<input type="hidden" name="secret.fresh" value="1"/>
+			}
+			<input class={ invInputClass(false) } type="text" name="secret.name" value={ s.Name } placeholder="db-password" aria-label="Label"/>
+		</td>
+		<td class="pr-2">
+			<select
+				class={ invInputClass(s.CredentialErr != "") }
+				name="secret.credentialRef"
+				aria-label="Credential"
+				hx-get="/form/rows/secret"
+				hx-trigger="change"
+				hx-include="closest tr"
+				hx-target="closest tr"
+				hx-swap="outerHTML"
+			>
+				@option("", "pick a credential", s.CredentialRef == "")
+				for _, c := range lib.Credentials {
+					@option(c.Name, c.Label, c.Name == s.CredentialRef)
+				}
+			</select>
+			if s.CredentialErr != "" {
+				<span class="text-[12px] text-fail">{ s.CredentialErr }</span>
+			} else if s.ResolvesTo != "" {
+				<span class="block truncate font-mono text-[11.5px] text-ink-3" title={ s.ResolvesTo }>{ s.ResolvesTo }</span>
+			}
+		</td>
+		<td class="pr-2">
+			if len(s.Keys) == 0 {
+				<select class={ invInputClass(false) } name="secret.key" aria-label="Key">
+					@option("", "—", true)
+				</select>
+			} else {
+				<select class={ invInputClass(s.KeyErr != "") + " font-mono" } name="secret.key" aria-label="Key">
+					for _, k := range s.Keys {
+						@option(k, k, k == s.Key)
+					}
+				</select>
+			}
+			if s.KeyErr != "" {
+				<span class="text-[12px] text-fail">{ s.KeyErr }</span>
+			}
+		</td>
+		<td class="pr-2">
+			<select class={ invInputClass(false) } name="secret.target" aria-label="Projected as">
+				@option("env", "variable", s.Target != "file")
+				@option("file", "file", s.Target == "file")
+			</select>
+		</td>
+		<td class="pr-2">
+			<input class={ invInputClass(s.DestErr != "") + " font-mono" } type="text" name="secret.destination" value={ s.Destination } placeholder="DB_PASSWORD" aria-label="Variable or path"/>
+			if s.DestErr != "" {
+				<span class="text-[12px] text-fail">{ s.DestErr }</span>
+			}
+		</td>
+		<td>
+			@nfRowX()
+		</td>
+	</tr>
+}
+
+// NextRuntimeExtras is what the chosen runtime adds, also the /form/runtime-extras fragment.
+templ NextRuntimeExtras(f Form, oob bool) {
+	if f.SnippetExample != "" {
+		<template id="ex-snippet">{ f.SnippetExample }</template>
+	}
+	if f.InventoryExample != "" {
+		<template id="ex-inventory">{ f.InventoryExample }</template>
+	}
+	if len(f.Credentials) > 0 {
+		<span class="text-[13px] font-medium" title="Projected at a fixed path by krow; the runtime is pointed at it.">Credentials this runtime takes</span>
+		<div class="grid gap-4 sm:grid-cols-2">
+			for _, b := range f.Credentials {
+				@nfBindingField(b)
+			}
+		</div>
+	}
+	if fixed := f.FixedOptions(); len(fixed) > 0 {
+		<span class="text-[13px] font-medium">Runtime options</span>
+		<div class="grid gap-4 sm:grid-cols-2">
+			for _, o := range fixed {
+				@nfOptionField(o)
+			}
+		</div>
+	}
+	if oob {
+		<div id="survey-options" class="grid gap-4" hx-swap-oob="true">
+			@nfSurveyOptions(f)
+		</div>
+	}
+}
+
+templ nfSurveyOptions(f Form) {
+	if prompted := f.PromptedOptions(); len(prompted) > 0 {
+		<span class="text-[13px] font-medium">Runtime options asked at launch</span>
+		<div class="grid gap-4 sm:grid-cols-2">
+			for _, o := range prompted {
+				@nfOptionField(o)
+			}
+		</div>
+	}
+}
+
+templ nfBindingField(b BindingField) {
+	@invField(b.Label, firstNonEmpty(b.Description, bindingHint(b)), b.Err) {
+		if len(b.Choices) == 0 {
+			<span class="text-[12.5px] text-warn" title={ "Needs " + keysSentence(b.RequiredKeys) }>{ "No " + b.CredentialType + " credential registered" }</span>
+			<input type="hidden" name={ "credential." + b.Contribution } value=""/>
+		} else {
+			<select class={ invInputClass(b.Err != "") } name={ "credential." + b.Contribution }>
+				@option("", "— none —", b.CredentialRef == "")
+				for _, c := range b.Choices {
+					@option(c.Name, c.Label+" ("+c.KeysLabel()+")", c.Name == b.CredentialRef)
+				}
+			</select>
+		}
+	}
+}
+
+templ nfOptionField(o OptionField) {
+	@invField(o.Label, o.Description, o.Err) {
+		if o.Type == "bool" {
+			<input class="size-4 accent-accent" type="checkbox" name={ "option." + o.Name } value="1" checked?={ o.Value != "" && o.Value != "0" && o.Value != "false" }/>
+		} else if o.Type == "choice" {
+			<select class={ invInputClass(o.Err != "") } name={ "option." + o.Name }>
+				@option("", "— unset —", o.Value == "")
+				for _, choice := range o.Choices {
+					@option(choice, choice, choice == o.Value)
+				}
+			</select>
+		} else {
+			<input class={ invInputClass(o.Err != "") + " font-mono" } type="text" name={ "option." + o.Name } value={ o.Value }/>
+		}
+	}
+}
+
+templ nfNotifyFields(f Form) {
+	if len(f.NotifyTargets) == 0 {
+		<span class="w-fit" title="An operator adds a target in the chart's notify.targets, from a Secret holding the webhook URL.">
+			@pill("no notification target", "muted")
+		</span>
+	} else {
+		<div class="grid gap-4 sm:grid-cols-2">
+			@invField("Tell someone", firstNonEmpty(f.NotifyHint(), "Sent by krow when it sees the pod finish: lost if krow is down."), f.Err("notify.when")) {
+				<select class={ invInputClass(false) } name="notifyWhen">
+					for _, w := range f.NotifyWhens {
+						@option(string(w), w.Describe(), string(w) == f.NotifyWhen)
+					}
+				</select>
+			}
+			@invField("Target", "Configured on this instance; the URL never reaches a template.", f.Err("notify.target")) {
+				<select class={ invInputClass(false) } name="notifyTarget">
+					for _, t := range f.NotifyTargets {
+						@option(t, t, t == f.NotifyTarget || (f.NotifyTarget == "" && t == "default"))
+					}
+				</select>
+			}
+		</div>
+	}
+}
+
+templ nfTriggerFields(f Form) {
+	<div class="grid gap-4 border-t border-line pt-4">
+		<span class="text-[13px] font-medium" title="A forge delivery launches this template, like Launch: if krow is down the run does not happen.">Forge trigger</span>
+		if len(f.Hooks) == 0 {
+			if !f.IsNew {
+				<span class="w-fit" title="Every hook route refuses every delivery until an operator sets KROW_WEBHOOK_SECRET.">
+					@pill("no webhook secret", "warn")
+				</span>
+			}
+		} else {
+			<div class="grid gap-2" title="Paste into the repository's webhook settings, behind this instance's external address. Each secret is bound to this template and this forge.">
+				for _, h := range f.Hooks {
+					<div class="grid gap-1 rounded-lg border border-line p-3 text-[12.5px] sm:grid-cols-[6rem_1fr_1fr] sm:items-center sm:gap-3">
+						<span class="font-semibold">{ h.Label }</span>
+						@nextCopy(h.URL)
+						@nextCopy(h.Secret)
+					</div>
+				}
+			</div>
+		}
+		<div class="grid gap-4 sm:grid-cols-3">
+			@invField("Events", "One event per line, as the forge names them. Empty accepts all. Accepted: "+f.TriggerEventList(), f.Err("trigger.events")) {
+				<textarea class={ invAreaClass(f.HasErr("trigger.events")) } name="triggerEvents" rows="3" spellcheck="false" placeholder="push">{ f.TriggerEvents }</textarea>
+			}
+			@invField("Branches and tags", "One pattern per line: main, release/*, refs/tags/v*. Empty accepts any ref.", f.Err("trigger.refs")) {
+				<textarea class={ invAreaClass(f.HasErr("trigger.refs")) } name="triggerRefs" rows="3" spellcheck="false" placeholder="main">{ f.TriggerRefs }</textarea>
+			}
+			@invField("Actions", "One payload action per line, e.g. opened. Needs an event above.", f.Err("trigger.actions")) {
+				<textarea class={ invAreaClass(f.HasErr("trigger.actions")) } name="triggerActions" rows="3" spellcheck="false" placeholder="opened">{ f.TriggerActions }</textarea>
+			}
+		</div>
+		<label class="flex items-center gap-2 text-[13.5px]" title="Whoever can push to the repository then chooses the code this template runs. Only push and pull_request carry a commit.">
+			<input type="checkbox" class="size-4 accent-accent" name="triggerFollowRef" checked?={ f.TriggerFollowRef }/>
+			Run the commit the delivery carried
+			if f.TriggerFollowRef {
+				@pill("pushers choose the code", "warn")
+			}
+		</label>
+		if e := f.Err("trigger.followRef"); e != "" {
+			<span class="text-[12.5px] text-fail">{ e }</span>
+		}
+	</div>
+}

@@ -1,0 +1,25 @@
+# Default owner for everything.
+*                               @Thomas6013
+
+# The invariants. A change to any of these paths changes a claim the README makes, so they
+# are called out separately rather than left to the default — a reviewer should know from
+# the file list alone that something load-bearing moved.
+
+# The one package allowed to hold a secret value.
+/internal/krow/secretwrite/     @Thomas6013
+
+# The compiler. Its output goes to a cluster; the goldens are the review surface.
+/internal/krow/emit/            @Thomas6013
+
+# The model, which must stay stdlib-only to remain promotable to a CRD.
+/internal/krow/model/           @Thomas6013
+
+# Storage. A migration that has shipped is never edited.
+/schema/                        @Thomas6013
+
+# RBAC and the chart: what a compromised krow could do.
+/deploy/                        @Thomas6013
+
+# The rules themselves.
+/DEFINITION_OF_DONE.md          @Thomas6013
+/SECURITY.md                    @Thomas6013

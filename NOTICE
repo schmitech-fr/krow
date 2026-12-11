@@ -1,0 +1,15 @@
+krow
+Copyright 2026 Schmitech
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+It includes third-party material, each under its own license:
+
+- htmx 2.0.10 (internal/krow/ui/assets/htmx.min.js), https://htmx.org
+  Zero-Clause BSD (0BSD), Copyright Big Sky Software.
+
+- gha-runner-scale-set-controller 0.12.1 (deploy/helm/krow/charts/gha-runner-scale-set-controller),
+  from https://github.com/actions/actions-runner-controller
+  Apache License, Version 2.0, Copyright GitHub, Inc.
+
+Go module dependencies are listed in go.mod; each carries its own license in the module source.

@@ -1,0 +1,409 @@
+package ui
+
+import (
+	"fmt"
+	"slices"
+)
+
+// Inventories in the modern skin. Same data, same routes, same field names and htmx attributes as the
+// classic screens (inventory.templ); only the markup differs. The explanations the classic page
+// printed as paragraphs live in tooltips here, and the sentences the handlers compute (Coverage,
+// editReachesJobs, the read-only reason) are carried whole in a title so no information is lost.
+
+// NextInventoriesPage is the list.
+templ NextInventoriesPage(nav Nav, v InventoryView) {
+	@NextLayout(nav) {
+		@pageHeader("Inventories", "") {
+			if nav.Can("author") {
+				@btnPrimary("/inventories/new", "Add an inventory", "plus")
+			}
+		}
+		@notice(v.Notice, v.NoticeKind)
+		// Above the table, as on the classic screen: a fleet that was refused is one no play can name,
+		// and the symptom is a definition that will not save, two screens away from the cause.
+		@nextRefused(v.Refused, "These were applied to the cluster and krow would not store them, so they are not inventories: no job can run against one. The usual cause is a host list that does not parse. Fix it and the next reconcile picks the inventory up by itself; nothing needs re-applying.")
+		if len(v.Items) == 0 {
+			@card("") {
+				@emptyState("server", "No inventory", "")
+			}
+		} else {
+			@tableWrap() {
+				<thead>
+					<tr>
+						@nextSortHead(v.Table, "Name", "name", "")
+						@nextSortHead(v.Table, "Hosts", "hosts", "w-24 sm:w-28")
+						@th("Host keys", "w-32 sm:w-36")
+						@th("Scanned", "w-44 max-lg:hidden")
+						@nextSortHead(v.Table, "Used by", "used", "w-36 max-md:hidden")
+						<th class="w-12 border-b border-line bg-surface-2"><span class="sr-only">Actions</span></th>
+					</tr>
+				</thead>
+				<tbody>
+					for _, it := range v.Items {
+						<tr { inventoryRowAttrs(nav, it)... }>
+							if nav.Can("author") {
+								@nameCell(it.Name, inventoryTitle(it), inventoryEditURL(it)) {
+									if it.Source != nil {
+										{{ label, tone := it.Source.Badge() }}
+										<span class="mt-0.5 mr-1 inline-block">
+											@pillTip(it.Source.Project, tone, label+" · "+it.Source.Path)
+										</span>
+									}
+									if it.ManagedBy != "" {
+										<span class="mt-0.5 inline-block" title={ "Declared by the Inventory custom resource " + it.ManagedBy }>
+											@pill("GitOps", "muted")
+										</span>
+									}
+								}
+							} else {
+								// A reader gets no link: the only page an inventory has is its form.
+								<td class="px-4 py-2">
+									<span class="block truncate font-semibold text-ink" title={ inventoryTitle(it) }>{ inventoryTitle(it) }</span>
+									if it.Name != inventoryTitle(it) {
+										<span class="block truncate font-mono text-[12px] leading-5 text-ink-3" title={ it.Name }>{ it.Name }</span>
+									}
+									if it.ManagedBy != "" {
+										<span class="mt-0.5 inline-block" title={ "Declared by the Inventory custom resource " + it.ManagedBy }>
+											@pill("GitOps", "muted")
+										</span>
+									}
+								</td>
+							}
+							<td class="truncate px-4 py-2.5">
+								if it.Pending {
+									<span class="text-ink-3" title="not synced">—</span>
+								} else if it.Unreadable != "" {
+									<span title={ it.Unreadable }>
+										@pill("unreadable", "fail")
+									</span>
+								} else {
+									<span title={ hostCount(it) }>{ hostCount(it) }</span>
+								}
+							</td>
+							// The pill is the summary and its tooltip the reason. Never a bare tick: a green mark
+							// over an inventory whose file krow could not parse is the one thing this screen
+							// exists not to say.
+							<td class="truncate px-4 py-2.5">
+								<span title={ it.Coverage() }>
+									if it.Covered() {
+										@pill("complete", "ok")
+									} else if it.Unreadable != "" || it.Pending {
+										@pill("unknown", "muted")
+									} else {
+										@pill("incomplete", "warn")
+									}
+								</span>
+							</td>
+							@cell(it.ScannedAt, "text-ink-2 max-lg:hidden")
+							<td class="truncate px-4 py-2.5 text-ink-2 max-md:hidden" title={ inventoryUsedTitle(it) }>
+								{ inventoryUsedText(it) }
+							</td>
+							@rowMenu(nav, inventoryActions(nav, it))
+						</tr>
+					}
+				</tbody>
+			}
+		}
+	}
+}
+
+// nextRefused is the list of custom resources krow would not store. The reason is the validator's own
+// sentence, which names the field and the fix; the general explanation is the heading's tooltip.
+templ nextRefused(rows []RefusedRow, explanation string) {
+	if len(rows) > 0 {
+		<section class="mb-4 rounded-xl border border-warn/30 bg-warn/10">
+			<h2 class="flex items-center gap-2 px-4 py-2.5 text-[13.5px] font-semibold text-warn" title={ explanation }>
+				@icon("alert", "size-4")
+				{ fmt.Sprintf("%d declared as a custom resource and refused", len(rows)) }
+			</h2>
+			<ul class="border-t border-warn/20">
+				for _, r := range rows {
+					<li class="flex items-baseline gap-3 border-b border-warn/10 px-4 py-2 text-[13px] last:border-b-0" title={ r.Reason + " (refused since " + r.Since + ")" }>
+						<span class="shrink-0 font-mono text-[12px] text-ink">{ r.Name }</span>
+						<span class="min-w-0 flex-1 truncate text-ink-2">{ r.Reason }</span>
+						<span class="shrink-0 text-[12px] text-ink-3 max-sm:hidden">{ r.Since }</span>
+					</li>
+				}
+			</ul>
+		</section>
+	}
+}
+
+// NextNewInventoryPage is the registration form.
+templ NextNewInventoryPage(nav Nav, v InventoryView) {
+	@NextLayout(nav) {
+		@pageHeader("Add an inventory", "") {
+			@btnSecondary("/inventories", "Back to inventories", "")
+		}
+		@notice(v.Notice, v.NoticeKind)
+		@card("") {
+			<form class="grid gap-5 p-5" method="post" action="/inventories">
+				@csrf(nav.CSRF)
+				@invField("Name", "Identifies it in the job form. Cannot be changed later: a job records this name.", v.Err("name")) {
+					<input class={ invInputClass(v.Err("name") != "") } type="text" name="name" value={ v.Form.Name } placeholder="production-edge"/>
+				}
+				<div class="grid gap-5 sm:grid-cols-2">
+					@invField("Display name", "", v.Err("displayName")) {
+						<input class={ invInputClass(v.Err("displayName") != "") } type="text" name="displayName" value={ v.Form.DisplayName } placeholder="Production edge nodes"/>
+					}
+					@invField("Description", "", v.Err("description")) {
+						<input class={ invInputClass(v.Err("description") != "") } type="text" name="description" value={ v.Form.Description }/>
+					}
+				</div>
+				@nextInventoryFields(v)
+				<div class="flex items-center gap-2">
+					<button class={ btnClass("primary") } type="submit">Save inventory</button>
+				</div>
+			</form>
+		}
+	}
+}
+
+// NextEditInventoryPage is the same form over an existing inventory.
+templ NextEditInventoryPage(nav Nav, v InventoryView) {
+	@NextLayout(nav) {
+		@pageHeader(v.Form.Name, "") {
+			@btnSecondary("/inventories", "Back to inventories", "")
+		}
+		@notice(v.Notice, v.NoticeKind)
+		@card("") {
+			<form class="grid gap-5 p-5" method="post" action={ templ.SafeURL("/inventories/" + v.Form.ID) }>
+				@csrf(nav.CSRF)
+				// The identity facts, shown and not editable: without them the name vanishes between the add
+				// form and this one, and the coverage a job depends on is visible on the list and nowhere on
+				// the page that changes it.
+				if v.Editing != nil {
+					<dl class="divide-y divide-line rounded-lg border border-line px-4">
+						@kv("Name") {
+							<span class="font-mono text-[13px]" title="The name is fixed. A job records it, so renaming would leave every job that runs against this inventory pointing at a row that no longer answers to it. Renaming is a new inventory: add it, re-point the jobs, then delete this one.">{ v.Form.Name }</span>
+						}
+						if src := v.Editing.Source; src != nil {
+							@kv("Source") {
+								<span class="inline-flex min-w-0 items-center gap-2">
+									<span class="truncate font-mono text-[13px]" title={ src.Project + ":" + src.Path }>{ src.Project }:{ src.Path }</span>
+									{{ label, tone := src.Badge() }}
+									@pillTip(label, tone, src.Tip())
+								</span>
+							}
+						}
+						@kv("Hosts") {
+							if v.Editing.Pending {
+								@pill("not synced", "muted")
+							} else if v.Editing.Unreadable != "" {
+								<span title={ v.Editing.Unreadable }>
+									@pill("unreadable", "fail")
+								</span>
+							} else {
+								{ hostCount(*v.Editing) }
+							}
+						}
+						@kv("Host keys") {
+							<span title={ v.Editing.Coverage() }>
+								if v.Editing.Covered() {
+									@pill("complete", "ok")
+								} else if v.Editing.Unreadable != "" || v.Editing.Pending {
+									@pill("unknown", "muted")
+								} else {
+									@pill("incomplete", "warn")
+								}
+							</span>
+						}
+						@kv("Last scan") {
+							if v.Editing.ScannedAt != "" {
+								{ v.Editing.ScannedAt }
+							} else {
+								<span class="text-ink-3" title="Never: the host keys were pasted, or there are none.">never</span>
+							}
+						}
+						@kv("Used by") {
+							// The one warning this screen owes: a job names an inventory instead of copying it, so an
+							// edit here changes what jobs already in the cluster connect to.
+							if v.Editing.UsedByErr {
+								<span class="text-ink-3">could not check</span>
+							} else if len(v.Editing.UsedBy) == 0 {
+								<span class="text-ink-3">no job</span>
+							} else {
+								<span class="inline-flex items-center gap-2" title={ editReachesJobs(*v.Editing) }>
+									{ usedByLabel(*v.Editing) }
+									@pill("edit reaches these jobs", "warn")
+								</span>
+							}
+						}
+					</dl>
+				}
+				if v.Form.ReadOnly && v.Form.GitOps {
+					<div>
+						<span title={ v.Form.ReadOnlyReason }>
+							@pill("GitOps", "muted")
+						</span>
+					</div>
+				} else if v.Form.ReadOnly {
+					<span class="text-[12.5px] text-fail">{ v.Form.ReadOnlyReason }</span>
+				}
+				<div class="grid gap-5 sm:grid-cols-2">
+					@invField("Display name", "", v.Err("displayName")) {
+						<input class={ invInputClass(v.Err("displayName") != "") } type="text" name="displayName" value={ v.Form.DisplayName } placeholder="Production edge nodes"/>
+					}
+					@invField("Description", "", v.Err("description")) {
+						<input class={ invInputClass(v.Err("description") != "") } type="text" name="description" value={ v.Form.Description }/>
+					}
+				</div>
+				@nextInventoryFields(v)
+				// No Save when something else owns the spec. The handler refuses either way; a form whose Save
+				// silently reverts ten minutes later is worse than one with no Save.
+				if !v.Form.ReadOnly {
+					<div class="flex items-center gap-2">
+						<button class={ btnClass("primary") } type="submit">Save inventory</button>
+					</div>
+				}
+			</form>
+		}
+		if v.Vars != nil {
+			@nextInventoryVars(v.Form.ID, *v.Vars)
+		}
+	}
+}
+
+// nextInventoryFields is the pair of files, shared by both forms so they cannot drift.
+templ nextInventoryFields(v InventoryView) {
+	if v.Form.ID != "" {
+		<input type="hidden" name="inventoryId" value={ v.Form.ID }/>
+	}
+	<div class="grid gap-5 sm:grid-cols-2">
+		@invField("Source", "Hosts from a file in a library repository, read by its sync Job at the repository's revision. Each sync that changes the file re-applies the jobs using this inventory. The host keys stay here.", v.Err("source.project")) {
+			<select class={ invInputClass(v.Err("source.project") != "") } name="sourceProject">
+				<option value="" selected?={ v.Form.SourceProject == "" }>Hosts below</option>
+				for _, p := range v.Form.Projects {
+					<option value={ p } selected?={ v.Form.SourceProject == p }>{ p }</option>
+				}
+				if v.Form.SourceProject != "" && !slices.Contains(v.Form.Projects, v.Form.SourceProject) {
+					<option value={ v.Form.SourceProject } selected>{ v.Form.SourceProject }</option>
+				}
+			</select>
+		}
+		@invField("Path", "INI, or YAML for .yml and .yaml, relative to the repository's root.", v.Err("source.path")) {
+			<input class={ invInputClass(v.Err("source.path") != "") } type="text" name="sourcePath" value={ v.Form.SourcePath } placeholder="inventory/hosts.ini"/>
+		}
+	</div>
+	@invField("Hosts", "The inventory file, as you would have written it: one host per line is already valid INI, groups in [brackets] work, and ansible_host= is honoured — it is what ssh connects to, so it is what the host key has to be keyed on. Mounted read-only at /krow/inventory/hosts and passed with -i. Declaring hosts also opens SSH (22) to their addresses in each job's network policy; names are resolved when a job is applied, so the policy follows DNS. Numeric patterns like web[01:50] are refused: krow does not expand them, and a policy that silently missed them would read as hosts timing out.", v.Err("content")) {
+		<textarea class={ invAreaClass(v.Err("content") != "") } id="content" name="content" rows="8" spellcheck="false">{ v.Form.Content }</textarea>
+	}
+	@NextInventoryScan(InventoryScanView{CanScan: v.CanScan, Content: v.Form.KnownHosts})
+	if e := v.Err("knownHosts"); e != "" {
+		<span class="text-[12.5px] text-fail">{ e }</span>
+	}
+}
+
+// NextInventoryScan is the host keys box plus the control that fills it in. Its own component because
+// it is the htmx swap target: a scan replaces this whole block with the same block, textarea filled
+// and fingerprints above it. Nothing is stored until the form itself is submitted.
+templ NextInventoryScan(v InventoryScanView) {
+	<div id="inventory-known-hosts" class="grid gap-3">
+		if v.CanScan {
+			<div class="flex items-center gap-2">
+				<span class="text-[13px] font-medium" title="Fetches the host key of every machine in the list above, exactly as ssh-keyscan would, and shows the fingerprints for you to check before saving. It takes no host list of its own: the targets come from the inventory, which is what stops an entry being keyed on a name nothing looks up.">Host keys</span>
+				// type="button" because a bare button inside a form submits it, which here would write the
+				// inventory before anybody has looked at a fingerprint. hx-params is an allowlist and
+				// csrf_token is in it deliberately: without it Guard answers 403 and the button is inert on
+				// exactly the installs that authenticate. Shortening it is a bug, not a tidy-up.
+				<button
+					type="button"
+					class={ btnClass("secondary") }
+					hx-post="/inventories/keyscan"
+					hx-target="#inventory-known-hosts"
+					hx-swap="outerHTML"
+					hx-params="content,knownHosts,inventoryId,csrf_token"
+					hx-disabled-elt="this"
+				>
+					@icon("search", "size-4 text-ink-2")
+					Scan hosts
+				</button>
+			</div>
+		}
+		if v.Refused != "" {
+			@notice(v.Refused, "error")
+		}
+		if v.Scanned && len(v.Results) > 0 {
+			<div class="grid gap-2">
+				<div class="flex items-center gap-2 text-[12.5px] text-ink-3" title="Check these fingerprints against the machines before saving. A scan trusts whatever answered, exactly as ssh-keyscan at a terminal does; confirming is what makes it your decision rather than krow's.">
+					@icon("shield", "size-3.5")
+					Fingerprints
+					if v.Failed() {
+						<span title="A host that did not answer has no key here, and a play with host key checking on fails against it. Fix the name or the reachability and scan again; saving now records the hosts that did answer and nothing for the ones that did not.">
+							@pill("some hosts did not answer", "warn")
+						</span>
+					}
+				</div>
+				@tableWrap() {
+					<thead>
+						<tr>
+							@th("Host", "w-40 sm:w-56")
+							@th("Type", "w-28 max-sm:hidden")
+							@th("Fingerprint", "")
+						</tr>
+					</thead>
+					<tbody>
+						for _, res := range v.Results {
+							if res.Err != "" {
+								<tr>
+									@cell(res.Host, "")
+									<td colspan="2" class="truncate px-4 py-2.5 text-ink-3" title={ res.Err }>{ res.Err }</td>
+								</tr>
+							} else {
+								for _, k := range res.Keys {
+									<tr>
+										@cell(res.Host, "")
+										@cell(k.Algorithm, "max-sm:hidden")
+										@cell(k.Fingerprint, "font-mono text-[12.5px]")
+									</tr>
+								}
+							}
+						}
+					</tbody>
+				}
+			</div>
+		} else if v.Scanned && v.Refused == "" {
+			<div title="Nothing has been changed.">
+				@pill("No host answered on port 22", "warn")
+			</div>
+		}
+		<label class="grid gap-1.5">
+			<span class="flex items-center gap-1.5 text-[13px] font-medium">
+				known_hosts
+				<span class="text-ink-3" title="One line per host key, as ssh-keyscan prints it. Not a secret: a host key is public by construction, so krow stores it in a ConfigMap and can show it back to you, which is the whole reason this lives here and not on a credential.">
+					@icon("info", "size-3.5")
+				</span>
+				if !v.CanScan {
+					<span class="font-normal text-ink-3" title="Scanning is off on this instance, so paste the output of `ssh-keyscan` here. Each entry has to be keyed on the address the play connects to: the one after `ansible_host=` where there is one, not the name in front of it.">
+						@pill("scan off", "muted")
+					</span>
+				}
+			</span>
+			<textarea class={ invAreaClass(false) } id="knownHosts" name="knownHosts" rows="6" spellcheck="false">{ v.Content }</textarea>
+		</label>
+		// Records that these lines came from a scan rather than a paste, so the save can stamp the time:
+		// a date over something typed by hand is worse than no date.
+		if v.FromScan {
+			<input type="hidden" name="scanned" value="1"/>
+		}
+	</div>
+}
+
+// invField is a label, its control and its error. The hint is a tooltip on a small info mark; the
+// error is always visible, because a refusal must never depend on hovering.
+templ invField(label, hint, err string) {
+	<label class="grid gap-1.5">
+		<span class="flex items-center gap-1.5 text-[13px] font-medium">
+			{ label }
+			if hint != "" {
+				<span class="text-ink-3" title={ hint }>
+					@icon("info", "size-3.5")
+				</span>
+			}
+		</span>
+		{ children... }
+		if err != "" {
+			<span class="text-[12.5px] text-fail">{ err }</span>
+		}
+	</label>
+}

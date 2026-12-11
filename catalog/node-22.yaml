@@ -1,0 +1,110 @@
+# Runtime catalog entry. Data, not code.
+#
+# Adding this file is the whole of "krow now supports Node": no emitter change, no
+# recompile, no code path that knows what "node" means. If a runtime ever needs the
+# emitter to special-case it, a field is missing from this schema — that is the test
+# this file exists to keep passing.
+#
+# Digest resolved from docker.io/library/node:22-bookworm-slim on 2026-07-25.
+apiVersion: krow.dev/v1alpha1
+kind: Runtime
+metadata:
+  name: node-22
+  displayName: Node.js 22 (LTS)
+  language: javascript
+  version: "22"
+  icon: "JS"
+  color: "#f7df1e"
+
+spec:
+  image:
+    repository: docker.io/library/node
+    tag: 22-bookworm-slim
+    digest: sha256:6c74791e557ce11fc957704f6d4fe134a7bc8d6f5ca4403205b2966bd488f6b3
+
+  workingDir: /workspace
+  codeMountPath: /krow/code
+  fileExtension: .js
+
+  command: ["node"]
+  argsTemplate: ["{{ .CodePath }}"]
+
+  env:
+    # npm insists on a writable home even for `npm ls`; point it at the writable
+    # dir below rather than letting it fail on the read-only root.
+    - name: NPM_CONFIG_CACHE
+      value: /tmp/.npm
+    - name: NODE_ENV
+      value: production
+
+  example: |
+    const date = process.env.KROW_PARAM_REPORT_DATE ?? "yesterday";
+    console.log(`building the report for ${date}`);
+    console.log("done");
+
+  parameters:
+    style: env
+    envPrefix: KROW_PARAM_
+
+  dependencies:
+    manager: npm
+    image:
+      repository: docker.io/library/node
+      tag: 22-bookworm-slim
+      digest: sha256:6c74791e557ce11fc957704f6d4fe134a7bc8d6f5ca4403205b2966bd488f6b3
+    # --prefix rather than a package.json: krow installs the list the user
+    # declared, and does not read or write a manifest in their repository.
+    # --no-fund and --no-audit because both make network calls that add nothing
+    # to a batch job and fail noisily under a restrictive NetworkPolicy.
+    installCommand:
+      - npm
+      - install
+      - --no-fund
+      - --no-audit
+      - --omit=dev
+      - --prefix
+      - "{{ .DepsDir }}"
+    targetDir: /deps
+    cacheDir: /cache/npm
+    injectEnv:
+      - name: NODE_PATH
+        value: /deps/node_modules
+
+  logs:
+    format: plain
+    # Matches pino/bunyan-style JSON as well as bare text, so the level badge works
+    # for the two things people actually emit.
+    levelPattern: '"level"\s*:\s*"?(trace|debug|info|warn|error|fatal)"?'
+
+  security:
+    runAsUser: 65532
+    runAsGroup: 65532
+    fsGroup: 65532
+    writableDirs:
+      - /tmp
+
+  detection:
+    - kind: file
+      pattern: package.json
+      reason: package.json found at the repository root
+      weight: 90
+    - kind: file
+      pattern: .nvmrc
+      reason: .nvmrc found at the repository root
+      weight: 85
+    - kind: file
+      pattern: pnpm-lock.yaml
+      reason: pnpm-lock.yaml found — note that krow installs with npm, not pnpm
+      weight: 40
+    - kind: shebang
+      pattern: '^#!.*\bnode\b'
+      reason: the first line is a node shebang
+      weight: 80
+    - kind: extension
+      pattern: .js
+      reason: the snippet filename ends in .js
+      weight: 50
+    - kind: extension
+      pattern: .mjs
+      reason: the snippet filename ends in .mjs
+      weight: 50

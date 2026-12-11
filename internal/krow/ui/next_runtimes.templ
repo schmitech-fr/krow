@@ -1,0 +1,166 @@
+package ui
+
+// Runtimes in the modern skin: the catalog as data. Adding an entry is a YAML file, never a code change.
+
+// NextRuntimesPage is the list. A table, because the question it answers (which runtimes exist, at
+// which version, from which image) is a column read down. Its explanation and the catalog directory,
+// the first thing to check when an edited file does not appear, are the info mark's tooltip.
+templ NextRuntimesPage(nav Nav, v RuntimesView) {
+	@NextLayout(nav) {
+		@pageHeader("Runtimes", "") {
+			<span class="text-ink-3" title={ "What krow can execute, and what each runtime does with your code. The catalog is declarative data read from " + v.CatalogDir + ": krow neither builds nor hosts images, it points at upstream ones by digest." }>
+				@icon("info", "size-4")
+			</span>
+			// The generator, reachable from the screen it produces an entry for.
+			if nav.Can("author") {
+				@btnPrimary("/runtimes/custom", "Add a runtime", "plus")
+			}
+		}
+		if len(v.Tiles) == 0 {
+			@card("") {
+				<div title={ "Check the catalog directory " + v.CatalogDir }>
+					@emptyState("box", "No runtime loaded", "")
+				</div>
+			}
+		} else {
+			@tableWrap() {
+				<thead>
+					<tr>
+						@nextSortHead(v.Table, "Runtime", "name", "w-44 sm:w-60")
+						@nextSortHead(v.Table, "Language", "language", "w-28 max-sm:hidden")
+						@th("Version", "w-24")
+						@th("Dependencies", "w-44 max-lg:hidden")
+						@th("Image", "max-md:hidden")
+						<th class="w-12 border-b border-line bg-surface-2"><span class="sr-only">Actions</span></th>
+					</tr>
+				</thead>
+				<tbody>
+					for _, t := range v.Tiles {
+						<tr class={ templ.KV("opacity-70", t.Deprecated) }>
+							<td class="px-4 py-2" title={ t.Summary }>
+								<span class="flex items-center gap-2.5">
+									@runtimeChip(t.Badge, "")
+									<span class="min-w-0">
+										<span class="block truncate font-semibold text-ink">{ t.Name }</span>
+										<span class="block truncate text-[12px] leading-5 text-ink-3">{ t.DisplayName }</span>
+									</span>
+								</span>
+								if t.Deprecated {
+									<span class="mt-0.5 inline-block" title="Deprecated: kept so existing jobs keep working; do not pick it for new ones.">
+										@pill("deprecated", "warn")
+									</span>
+								}
+							</td>
+							@cell(t.Language, "max-sm:hidden")
+							@cell(t.Version, "font-mono text-[12.5px]")
+							@cell(firstNonEmpty(t.Deps, "—"), "font-mono text-[12.5px] text-ink-2 max-lg:hidden")
+							<td class="truncate px-4 py-2.5 font-mono text-[12.5px] text-ink-2 max-md:hidden" title={ t.Image + "@" + t.Digest }>{ imageRef(t.Image, t.Tag) }</td>
+							@rowMenu(nav, runtimeActions(v.CanAuthor, t))
+						</tr>
+					}
+				</tbody>
+			}
+		}
+	}
+}
+
+// NextCustomRuntimePage is the generator: a GET form that submits to itself, so the result is a URL an
+// operator can send to whoever owns the catalog repository. Every field keeps its hint, as a tooltip:
+// this is the screen where a wrong answer costs the most, since a descriptor the loader refuses fails
+// at the next restart of a cluster and not here.
+templ NextCustomRuntimePage(nav Nav, v CustomRuntimeView) {
+	@NextLayout(nav) {
+		@pageHeader("Make a runtime reusable", "") {
+			<span class="text-ink-3" title="This writes a catalog file. It does not install one: the catalog is data you own, and nothing in krow writes to it, which is what keeps which runtimes exist answerable from a git repository rather than from a running process.">
+				@icon("info", "size-4")
+			</span>
+			@btnSecondary("/runtimes", "Back to runtimes", "")
+		}
+		<div class="grid items-start gap-5 xl:grid-cols-2">
+			@card("") {
+				@cardHead("What are we running", "")
+				<form class="grid gap-5 p-5" method="get" action="/runtimes/custom">
+					<div class="grid gap-5 sm:grid-cols-2">
+						@nextGen("Name *", "name", v.Form.Name, "chainguard-python",
+							"Required. The handle a job picks by. Lowercase letters, digits and '-'. It goes into emitted object names, so it cannot be changed later without re-applying every job that uses it.")
+						@nextGen("Display name", "displayName", v.Form.DisplayName, "Python (Chainguard)",
+							"What people see in the picker. Optional: the name is used when this is empty.")
+						@nextGen("Language", "language", v.Form.Language, "python",
+							"Used for grouping and for the automatic-suggestion hints. Free text: it is a label, not a lookup key.")
+						@nextGen("Version", "version", v.Form.Version, "3.12",
+							"Shown next to the name. Always quoted in the generated file, because an unquoted 3.10 is a YAML float and becomes 3.1.")
+						@nextGen("Icon", "icon", v.Form.Icon, "Py",
+							"One or two characters for the badge. Longer than that and it stops fitting.")
+						@nextGen("Badge colour", "color", v.Form.Color, "#3776ab",
+							"Strict hex only, and validated on load: the value is interpolated into a style attribute, so anything else would be a CSS injection delivered through a catalog file.")
+					</div>
+					<h3 class="border-t border-line pt-5 text-[13px] font-semibold">The image</h3>
+					<div class="grid gap-5 sm:grid-cols-2">
+						@nextGen("Repository *", "repository", v.Form.Repository, "cgr.dev/chainguard/python",
+							"Required. The full repository, including the registry. krow neither builds nor hosts images: it pulls this one.")
+						@nextGen("Tag", "tag", v.Form.Tag, "latest",
+							"Informational only. It records which tag the digest was seen on so a refresh job knows what to re-check; the emitter always writes repository@digest.")
+					</div>
+					@nextGen("Digest *", "digest", v.Form.Digest, "sha256:…",
+						"Required, and the reason the tag is not enough: a tag can be repointed at different bytes tomorrow, a digest cannot. Get it with: docker buildx imagetools inspect <repo>:<tag>")
+					<div class="grid gap-5 sm:grid-cols-2">
+						@nextGen("Entrypoint *", "command", v.Form.Command, "python",
+							"Required. The command inside the container, space-separated. Split into argv and never passed to a shell, so a parameter value can never become a shell token. An entrypoint needing an embedded space is one to finish by hand in the generated file.")
+						@nextGen("Snippet extension", "extension", v.Form.Extension, ".py",
+							"The extension given to an inline snippet. 'py', '.py' and '*.py' all work. Irrelevant for git sources, which keep whatever the repository uses.")
+					</div>
+					<h3 class="border-t border-line pt-5 text-[13px] font-semibold">Dependencies</h3>
+					@invField("Manager", "A closed set, mirrored as a SQL CHECK. Something else means declaring no manager and shipping the dependencies inside the image, which is a perfectly good answer and the only one for a distroless base. "+ManagerHint(v.Form.Manager), "") {
+						<select class={ invInputClass(false) } name="manager">
+							for _, m := range v.Managers {
+								@option(m, ManagerLabel(m), m == v.Form.Manager)
+							}
+						</select>
+					}
+					<div class="grid gap-5 sm:grid-cols-2">
+						@nextGen("Install command", "installCommand", v.Form.InstallCommand, "pip install --target {{ .DepsDir }}",
+							"Run by an init container before your code. {{ .DepsDir }} is substituted with the target directory. Leave empty to fill in by hand.")
+						@nextGen("Cache directory", "cacheDir", v.Form.CacheDir, "/cache/pip",
+							"Optional. Attach a PersistentVolumeClaim here and repeat runs skip the download. Leave empty when the manager has nothing to cache.")
+					</div>
+					<div class="flex items-center gap-2">
+						<button class={ btnClass("primary") } type="submit">Generate</button>
+						@btnSecondary("/runtimes/custom", "Clear", "")
+					</div>
+				</form>
+			}
+			@card("") {
+				@cardHead("The file", v.Filename)
+				if v.YAML == "" {
+					<div title="Fill in the name, the repository, the digest and the entrypoint: the four nothing can be guessed from.">
+						@emptyState("code", "Nothing generated", "")
+					</div>
+				} else {
+					<div class="grid gap-3 p-5">
+						if v.Accepted {
+							<div title={ "Parsed and validated by the same code that reads the catalog directory at startup, not by a copy of it. Save it as " + v.Filename + " and commit it." }>
+								@pill("Accepted by the catalog loader", "ok")
+							</div>
+						} else {
+							// Verbatim, because the loader's messages name the field and the shape expected.
+							@notice(v.LoaderError, "error")
+						}
+						<pre class="overflow-x-auto rounded-lg border border-line bg-sunken p-3 font-mono text-[12.5px] leading-5 text-ink"><code>{ v.YAML }</code></pre>
+						<div class="text-ink-3" title="Two ways to install it: commit it to the directory krow's --catalog-dir points at, or add it under the chart's catalog.runtimes. Setting catalog.runtimes replaces the entries baked into the image rather than merging with them, so copy across the ones you still want. Either way krow re-reads the directory within a minute; no restart needed.">
+							@icon("info", "size-4")
+						</div>
+					</div>
+				}
+			}
+		</div>
+	}
+}
+
+// nextGen is a text input of the generator with its hint as a tooltip, a component so the hint is
+// never the thing dropped when a field is added in a hurry. The name has no required attribute: the
+// classic form had none either, and an incomplete form is a valid request that generates nothing.
+templ nextGen(label, name, value, placeholder, hint string) {
+	@invField(label, hint, "") {
+		<input class={ invInputClass(false) } type="text" name={ name } value={ value } placeholder={ placeholder } autocapitalize="none" spellcheck="false"/>
+	}
+}

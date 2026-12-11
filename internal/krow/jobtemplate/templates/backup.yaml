@@ -1,0 +1,46 @@
+# The generic one. Which data, to where and how is entirely the playbook's business, so the entrypoint
+# is a placeholder the person replaces and the two parameters are only what such a playbook usually asks.
+# For a script rather than a playbook, change the runtime on the form; the entrypoint is the script's path.
+apiVersion: krow.dev/v1alpha1
+kind: JobTemplate
+metadata:
+  name: backup
+spec:
+  displayName: Back up on a schedule
+  description: >-
+    Runs your backup playbook on the hosts in the inventory, nightly once resumed. Point the entrypoint at
+    your own playbook or script; krow does not know what is backed up or where it goes.
+  notes: >-
+    Replace the entrypoint with the path of your backup playbook in the repository you pick. A backup
+    that never ran looks exactly like one that did until the day it is needed, so launch it once by hand
+    and read the output before resuming the schedule.
+  runtime: ansible-2.21
+  entrypoint: playbooks/backup.yml
+  credentials: [machine-identity]
+  parameters:
+    # Defaults and not required: a scheduled occurrence has nobody to ask.
+    - name: backup_destination
+      type: string
+      default: /var/backups
+      description: Where the playbook writes the backup, on the host it runs against.
+    - name: retention_days
+      type: string
+      default: "14"
+      description: How many days of backups the playbook keeps.
+  schedule:
+    cron: "0 2 * * *"
+    # Two backups of one source at once compete for the same data.
+    concurrencyPolicy: Forbid
+    startingDeadlineSeconds: 900
+  execution:
+    # A retry starts the whole backup again on a host that may have just failed it.
+    backoffLimit: 0
+    activeDeadlineSeconds: 7200
+    ttlSecondsAfterFinished: 86400
+  resources:
+    cpuRequest: 100m
+    cpuLimit: "1"
+    memoryRequest: 256Mi
+    memoryLimit: 1Gi
+  network:
+    egressMode: https

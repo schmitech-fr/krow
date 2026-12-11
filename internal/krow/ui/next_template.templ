@@ -1,0 +1,515 @@
+package ui
+
+import "fmt"
+
+// A template's page in the modern skin: one header, a strip of facts, and the tabs the classic page
+// has, each at its own address. Same DefinitionDetail, same forms and same POST routes as the
+// classic page; only the markup differs.
+templ NextDefinitionPage(nav Nav, d DefinitionDetail) {
+	@NextLayout(nav) {
+		<div class="mb-4 flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+			<div class="min-w-0">
+				<div class="flex min-w-0 items-center gap-1">
+					<h1 class="truncate text-[22px] font-semibold tracking-tight sm:text-2xl" title={ d.Row.Name }>{ d.Row.Name }</h1>
+					@copyIcon(d.Row.Name)
+				</div>
+				if d.Row.DisplayName != d.Row.Name {
+					<div class="mt-0.5 truncate text-[13.5px] text-ink-3" title={ d.Row.DisplayName }>{ d.Row.DisplayName }</div>
+				}
+				<div class="mt-2.5 flex flex-wrap items-center gap-2">
+					@runtimeChip(d.Row.Badge, d.Row.Runtime)
+					for _, l := range d.Row.Tags {
+						@labelLink(l)
+					}
+					if d.Row.Suspended {
+						@pill("Disabled", "warn")
+					} else if d.HasSchedule {
+						@pill("Scheduled", "ok")
+					} else {
+						@pill("On demand", "muted")
+					}
+					// Drift: the cluster holds something other than what this page shows. The findings are
+					// below; the pill is what a reader sees first.
+					if len(d.ClusterFindings) > 0 {
+						@pill("Drift", "fail")
+					}
+					if d.BehindRepository != "" {
+						@pillTip("Behind repository", "warn", d.BehindRepository)
+					}
+					for _, w := range d.Row.Warnings {
+						@pill(w, "fail")
+					}
+				</div>
+			</div>
+			<div class="flex flex-wrap items-center gap-2">
+				if nav.Can("operator") {
+					// A template with nothing to ask posts straight to launch, as the classic page does: a
+					// dialog whose only content is a button is one click too many. A POST either way, because a
+					// GET that creates a Job is one a prefetcher will eventually fire.
+					if d.PromptsOnLaunch {
+						<a href={ templ.SafeURL(jobURL(d.Row.Name, "launch")) } class={ btnClass("primary") } { launchAttrs(jobURL(d.Row.Name, "launch"), true)... }>
+							@icon("rocket", "size-4")
+							Launch
+						</a>
+					} else {
+						@btnPost(nav, jobURL(d.Row.Name, "launch"), "Launch", "rocket", "primary")
+					}
+				}
+				if nav.Can("author") {
+					@btnSecondary(copyURL(d.Row.Name), "Copy", "copy")
+					@btnSecondary(jobURL(d.Row.Name, "edit"), "Edit", "pencil")
+				}
+				@pageMenu(nav, d.Row)
+			</div>
+		</div>
+		if d.Definition.Spec.Description != "" {
+			<p class="mb-4 truncate text-[13.5px] text-ink-2" title={ d.Definition.Spec.Description }>{ firstLine(d.Definition.Spec.Description) }</p>
+		}
+		@notice(d.Notice, d.NoticeKind)
+		for _, f := range d.ClusterFindings {
+			@notice(f, "warn")
+		}
+		@notice(d.ClusterUnchecked, "warn")
+		@templateFacts(d)
+		@nextRunning(nav, "running", nav.RunningFor(d.Row.Name))
+		@tabs(nextJobTabs(d.Row.Name, len(d.Executions)), d.Tab)
+		switch d.Tab {
+			case tabSurvey:
+				@nextSurveyTab(d)
+			case tabSchedule:
+				@nextScheduleTab(nav, d)
+			case tabExecutions:
+				@nextExecutionsTab(nav, d)
+			case tabNotifications:
+				@nextNotifyTab(nav, d)
+			case tabManifest:
+				@nextManifestTab(d)
+			default:
+				@nextDetailsTab(d)
+		}
+		@launchDialog()
+	}
+}
+
+// pageMenu is the ⋯ beside the header buttons: the actions that change the template, which are the
+// ones a GitOps template does not offer. Built on the row menu's panel, so one script closes both.
+templ pageMenu(nav Nav, r DefinitionRow) {
+	{{ items := postActions(templateActions(nav, r)) }}
+	if len(items) > 0 {
+		<details data-rowmenu class="relative">
+			<summary class="grid size-9 cursor-pointer list-none place-items-center rounded-lg border border-line bg-surface text-ink-2 shadow-[0_1px_1px_rgb(0_0_0/0.03)] hover:bg-surface-2 [&::-webkit-details-marker]:hidden" aria-label="Actions" title="Actions">
+				@icon("more", "size-4")
+			</summary>
+			<div data-rowmenu-panel class="absolute right-0 z-40 mt-1 w-48 rounded-lg border border-line bg-surface py-1 shadow-lg" role="menu">
+				for _, a := range items {
+					@menuItem(nav, a)
+				}
+			</div>
+		</details>
+	}
+}
+
+// templateFacts is what a person asks first of a template, as one strip.
+templ templateFacts(d DefinitionDetail) {
+	<div class="mb-5 grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-line bg-line sm:grid-cols-3 lg:grid-cols-6">
+		{{ words, expr := scheduleWords(d.Row.Schedule) }}
+		@nextFact("Schedule", firstNonEmpty(words, expr), false)
+		if len(d.NextRuns) > 0 {
+			@nextFact("Next run", d.NextRuns[0], false)
+		} else {
+			@nextFact("Next run", "", false)
+		}
+		if d.Row.LastPhase == "never run" {
+			@nextFact("Last run", "Never run", false)
+		} else {
+			@nextFact("Last run", d.Row.LastPhase+" · "+d.Row.LastWhen, false)
+		}
+		@nextFact("Success · 7d", d.Row.SuccessPct, true)
+		@nextFact("Runs · 7d", d.Row.Runs7d, true)
+		@nextFact("Median", d.Row.Median, true)
+	</div>
+	if d.OrganisationLabel != "" {
+		<div class="-mt-3 mb-5 text-[12.5px] text-ink-3">Organisation <span class="text-ink-2">{ d.OrganisationLabel }</span></div>
+	}
+}
+
+// infoTip puts a sentence behind an icon: the explanation is there when wanted and silent otherwise.
+templ infoTip(text string) {
+	<span class="ml-auto text-ink-3" title={ text } tabindex="0" aria-label={ text }>
+		@icon("info", "size-4")
+	</span>
+}
+
+// monoVal is a value in grey-free mono, one line, whole in its tooltip.
+templ monoVal(v string) {
+	<span class="block truncate font-mono text-[13px]" title={ v }>{ v }</span>
+}
+
+templ nextDetailsTab(d DefinitionDetail) {
+	<div class="space-y-4">
+		@card("overflow-hidden") {
+			@cardHead("Code", d.CodeKind)
+			<dl class="divide-y divide-line px-5 py-1">
+				if d.GitURL != "" {
+					@kv("Repository") {
+						@monoVal(d.GitURL)
+					}
+					@kv("Revision") {
+						@monoVal(d.GitRevision)
+					}
+					if d.GitPath != "" {
+						@kv("Path") {
+							@monoVal(d.GitPath)
+						}
+					}
+					if d.GitProject != "" {
+						@kv("Library") {
+							<span title="Copied at authoring time, not read at run time">
+								@monoVal(d.GitProject)
+							</span>
+						}
+					}
+					@kv("Credential") {
+						if d.GitCredential != "" {
+							<span title={ "Mounts the Secret " + d.GitSecret }>
+								@monoVal(d.GitCredential)
+							</span>
+						} else {
+							<span class="text-ink-3" title="The repository must be publicly readable">None</span>
+						}
+					}
+				}
+				if d.Command != "" {
+					@kv("Command") {
+						@monoVal(d.Command)
+					}
+				}
+			</dl>
+			if d.CodeBody != "" {
+				<div class="border-t border-line">
+					<div class="flex items-center justify-between bg-surface-2 px-5 py-2 text-[12px]">
+						<span class="font-mono text-ink-2">{ d.CodeFilename }</span>
+						<button type="button" data-copy={ d.CodeBody } class="copybtn text-ink-3 hover:text-ink">Copy</button>
+					</div>
+					<pre class="max-h-96 overflow-auto rounded-b-xl bg-term p-5 font-mono text-[12.5px] leading-relaxed text-term-ink">{ d.CodeBody }</pre>
+				</div>
+			}
+		}
+		<div class="grid items-start gap-4 lg:grid-cols-2">
+			@card("") {
+				@cardHead("Runtime", "")
+				<dl class="divide-y divide-line px-5 py-1">
+					@kv("Selector") {
+						@monoVal(d.RuntimeKind)
+					}
+					@kv("Reference") {
+						@monoVal(d.RuntimeRef)
+					}
+					if len(d.Dependencies) > 0 {
+						@kv("Dependencies") {
+							<div class="flex flex-wrap gap-1.5" title="Explicit, never inferred. Installed by an init container.">
+								for _, dep := range d.Dependencies {
+									@tag(dep)
+								}
+							</div>
+						}
+					}
+				</dl>
+			}
+			@card("") {
+				@cardHead("Execution policy", "") {
+					@infoTip("Every field here is a Kubernetes field, enforced by Kubernetes. krow has no retry loop, no timer and no reaper.")
+				}
+				<dl class="divide-y divide-line px-5 py-1">
+					for _, it := range d.Policy {
+						@kv(it.Key) {
+							@monoVal(it.Value)
+						}
+					}
+					for _, it := range d.Resources {
+						@kv(it.Key) {
+							if v, note := splitNote(it.Value); note != "" {
+								<span class="inline-flex items-center gap-1.5" title={ note }>
+									@monoVal(v)
+									@pill("not enforced", "warn")
+								</span>
+							} else {
+								@monoVal(it.Value)
+							}
+						}
+					}
+				</dl>
+			}
+		</div>
+		@placementCard(d.Placement)
+		if d.Inventory != "" {
+			@card("overflow-hidden") {
+				@cardHead("Inventory", "") {
+					if d.NetworkPolicies {
+						@infoTip("Mounted read-only at /krow/inventory/hosts and passed with -i. The job's NetworkPolicy admits SSH (22) to these hosts' addresses, resolved at each apply.")
+					} else {
+						@infoTip("Mounted read-only at /krow/inventory/hosts and passed with -i. No NetworkPolicy is emitted for this job, so nothing restricts where it connects (see --job-network-policies). With policies on, SSH (22) to these addresses is opened and nothing else.")
+					}
+				}
+				<pre class="max-h-60 overflow-auto rounded-b-xl bg-term p-5 font-mono text-[12.5px] leading-relaxed text-term-ink">{ d.Inventory }</pre>
+			}
+		}
+		@card("") {
+			@cardHead("Secret references", "") {
+				@infoTip("Pointers only. krow stores no secret value and reads none: the kubelet resolves these when the pod starts. Each one names a credential from the Credentials screen, the only Secrets krow will mount.")
+			}
+			if len(d.SecretRefs) == 0 {
+				<p class="px-5 py-4 text-[13.5px] text-ink-3">None</p>
+			} else {
+				<table class="w-full table-fixed border-separate border-spacing-0 text-left text-[13.5px] [&_td]:border-b [&_td]:border-line [&_tbody_tr:last-child_td]:border-b-0">
+					<thead>
+						<tr>
+							@th("Credential", "")
+							@th("Key", "w-32 max-sm:hidden")
+							@th("Target", "w-40 max-md:hidden")
+							@th("Destination", "w-40 max-lg:hidden")
+						</tr>
+					</thead>
+					<tbody>
+						for _, s := range d.SecretRefs {
+							<tr>
+								@nameCell(s.Credential, s.Secret, "/credentials")
+								@cell(s.Key, "font-mono text-[12.5px] max-sm:hidden")
+								@cell(s.Target, "font-mono text-[12.5px] max-md:hidden")
+								@cell(s.Destination, "font-mono text-[12.5px] max-lg:hidden")
+							</tr>
+						}
+					</tbody>
+				</table>
+			}
+		}
+	</div>
+}
+
+templ nextSurveyTab(d DefinitionDetail) {
+	<div class="space-y-4">
+		@card("") {
+			@cardHead("Parameters", fmt.Sprintf("%d", len(d.Parameters))) {
+				@infoTip("Parameter values are visible to anyone who can read the namespace. They are not secrets.")
+			}
+			if len(d.Parameters) == 0 {
+				<p class="px-5 py-4 text-[13.5px] text-ink-3">None</p>
+			} else {
+				<table class="w-full table-fixed border-separate border-spacing-0 text-left text-[13.5px] [&_td]:border-b [&_td]:border-line [&_tbody_tr:last-child_td]:border-b-0">
+					<thead>
+						<tr>
+							@th("Name", "")
+							@th("Type", "w-28")
+							@th("Default", "w-48 max-sm:hidden")
+							@th("Required", "w-24 max-sm:hidden")
+						</tr>
+					</thead>
+					<tbody>
+						for _, p := range d.Parameters {
+							<tr>
+								<td class="truncate px-4 py-2.5 font-mono text-[13px] font-medium" title={ firstNonEmpty(p.Description, p.Name) }>{ p.Name }</td>
+								@cell(p.Type, "font-mono text-[12.5px]")
+								@cell(p.Default, "font-mono text-[12.5px] max-sm:hidden")
+								<td class="px-4 py-2.5 max-sm:hidden">
+									if p.Required {
+										@pill("Required", "info")
+									} else {
+										<span class="text-ink-3">—</span>
+									}
+								</td>
+							</tr>
+						}
+					</tbody>
+				</table>
+			}
+		}
+		if len(d.SurveyOptions) > 0 {
+			@card("") {
+				@cardHead("Asked at launch", fmt.Sprintf("%d", len(d.SurveyOptions)))
+				<table class="w-full table-fixed border-separate border-spacing-0 text-left text-[13.5px] [&_td]:border-b [&_td]:border-line [&_tbody_tr:last-child_td]:border-b-0">
+					<thead>
+						<tr>
+							@th("Option", "")
+							@th("Type", "w-28")
+							@th("Default", "w-48 max-sm:hidden")
+						</tr>
+					</thead>
+					<tbody>
+						for _, o := range d.SurveyOptions {
+							<tr>
+								@nameCell(o.Label, o.Name, "")
+								@cell(o.Type, "font-mono text-[12.5px]")
+								@cell(firstNonEmpty(o.Value, "—"), "font-mono text-[12.5px] max-sm:hidden")
+							</tr>
+						}
+					</tbody>
+				</table>
+			}
+		}
+	</div>
+}
+
+templ nextExecutionsTab(nav Nav, d DefinitionDetail) {
+	if len(d.Executions) == 0 {
+		@card("") {
+			@emptyState("jobs", "No archived executions", "")
+		}
+	} else {
+		// The same table and the same "intersect once" paging as the Jobs list, fed by this template's
+		// own rows endpoint.
+		@tableWrap() {
+			<thead>
+				<tr>
+					@statusHead()
+					@th("Template", "")
+					@th("Started", "w-24 sm:w-28")
+					@th("Duration", "w-24 text-right max-sm:hidden")
+					@th("Trigger", "w-32 max-md:hidden")
+					@th("Launched by", "w-40 max-lg:hidden")
+					@th("Exit", "w-16 text-right max-md:hidden")
+					@th("Logs", "w-32 max-xl:hidden")
+					<th class="w-12 border-b border-line bg-surface-2"><span class="sr-only">Actions</span></th>
+				</tr>
+			</thead>
+			<tbody>
+				@NextExecutionRows(nav, d.Executions, d.NextCursor, jobURL(d.Row.Name, "rows"))
+			</tbody>
+		}
+	}
+}
+
+// formClass styles the controls of a form that renders classic helpers (timeZoneSelect): their own
+// classes belong to the classic stylesheet, so the look is given by the form.
+const formClass = "flex flex-wrap items-center gap-2 [&_select]:h-9 [&_select]:rounded-lg [&_select]:border [&_select]:border-line [&_select]:bg-surface [&_select]:px-2 [&_select]:text-[13.5px]"
+
+const textInputClass = "h-9 w-40 rounded-lg border border-line bg-surface px-3 font-mono text-[13px] placeholder:text-ink-3 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/30"
+
+templ nextScheduleTab(nav Nav, d DefinitionDetail) {
+	<div class="space-y-4">
+		@card("") {
+			@cardHead("Schedule", "") {
+				if d.HasSchedule {
+					@infoTip("One CronJob, applied once. kube-controller-manager triggers the executions, so they keep happening on time whether or not krow is running.")
+				} else {
+					@infoTip("It runs when somebody presses Launch, which needs krow to be up at that moment. Give it a schedule and that stops being true: the CronJob lives in the cluster and triggers without krow.")
+				}
+			}
+			<dl class="divide-y divide-line px-5 py-1">
+				if d.HasSchedule {
+					@kv("Runs") {
+						{{ words := cronWords(d.Cron, d.TimeZone) }}
+						if words != "" {
+							<span class="mr-2">{ words }</span>
+						}
+						@tag(d.Cron)
+						<span class="ml-2 text-[12.5px] text-ink-3">{ d.TimeZone }</span>
+					}
+					if len(d.NextRuns) > 0 {
+						@kv("Next runs") {
+							<div class="flex flex-wrap gap-1.5" title={ d.ScheduleGap }>
+								for _, t := range d.NextRuns {
+									@tag(t)
+								}
+							</div>
+						}
+					}
+				} else {
+					@kv("Runs") {
+						<span class="text-ink-3">On demand only</span>
+					}
+				}
+			</dl>
+			if nav.Can("author") {
+				<form class={ "border-t border-line px-5 py-4", formClass } method="post" action={ templ.SafeURL(jobURL(d.Row.Name, "schedule")) }>
+					@csrf(nav.CSRF)
+					if d.HasSchedule {
+						<input class={ textInputClass } type="text" name="cron" value={ d.Cron } aria-label="Cron expression"/>
+						@nfTimeZoneSelect(d.TimeZone, false, false)
+						<button class={ btnClass("secondary") } type="submit">Change schedule</button>
+						<button class={ btnClass("secondary") } type="submit" name="remove" value="1">Make it on-demand only</button>
+					} else {
+						<input class={ textInputClass } type="text" name="cron" value="" placeholder="0 3 * * *" aria-label="Cron expression"/>
+						@nfTimeZoneSelect("UTC", false, false)
+						<button class={ btnClass("primary") } type="submit">Turn into a scheduled job</button>
+					}
+				</form>
+			}
+		}
+		@card("") {
+			@cardHead("Forge trigger", "")
+			<dl class="divide-y divide-line px-5 py-1">
+				@kv("Trigger") {
+					if d.Trigger == "" {
+						<span class="text-ink-3" title="No forge delivery launches this job">None</span>
+					} else {
+						@monoVal(d.Trigger)
+					}
+				}
+				for _, u := range d.HookURLs {
+					@kv("Webhook") {
+						@nextCopy(u)
+					}
+				}
+			</dl>
+		}
+	</div>
+}
+
+templ nextNotifyTab(nav Nav, d DefinitionDetail) {
+	@card("") {
+		@cardHead("Notifications", "")
+		if nav.Can("author") && len(d.NotifyTargets) > 0 {
+			<form class={ "px-5 py-4", formClass } method="post" action={ templ.SafeURL(jobURL(d.Row.Name, "notify")) }>
+				@csrf(nav.CSRF)
+				<label class="flex items-center gap-2 text-[13px] text-ink-3">
+					When
+					<select name="notifyWhen">
+						for _, w := range d.NotifyWhens {
+							@option(string(w), w.Describe(), string(w) == d.NotifyWhen)
+						}
+					</select>
+				</label>
+				<label class="flex items-center gap-2 text-[13px] text-ink-3">
+					Target
+					<select name="notifyTarget">
+						for _, t := range d.NotifyTargets {
+							@option(t, t, t == d.NotifyTarget)
+						}
+					</select>
+				</label>
+				<button class={ btnClass("primary") } type="submit">Save notifications</button>
+			</form>
+		} else {
+			<dl class="divide-y divide-line px-5 py-1">
+				@kv("When") {
+					@monoVal(firstNonEmpty(d.NotifyWhen, "never"))
+				}
+				if d.NotifyWhen != "" {
+					@kv("Target") {
+						@monoVal(d.NotifyTarget)
+					}
+				}
+				if len(d.NotifyTargets) == 0 {
+					@kv("Targets") {
+						<span class="text-ink-3" title="No notification target is configured on this instance (chart value notify.targets)">None configured</span>
+					}
+				}
+			</dl>
+		}
+	}
+}
+
+templ nextManifestTab(d DefinitionDetail) {
+	@card("overflow-hidden") {
+		@cardHead("Manifest", "") {
+			if d.Manifest != "" {
+				<button type="button" data-copy={ d.Manifest } aria-label="Copy the manifest" class="copybtn rounded-lg border border-line px-2.5 py-1 text-[12.5px] text-ink-2 hover:bg-surface-2">Copy</button>
+			}
+		}
+		if d.Manifest == "" {
+			<p class="truncate px-5 py-4 text-[13.5px] text-ink-2" title={ d.ManifestNote }>{ d.ManifestNote }</p>
+		} else {
+			<pre class="max-h-[70vh] overflow-auto bg-term p-5 font-mono text-[12.5px] leading-relaxed text-term-ink">{ d.Manifest }</pre>
+		}
+	}
+}

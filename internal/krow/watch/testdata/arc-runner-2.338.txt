@@ -1,0 +1,60 @@
+Waiting for docker to be ready.
+Docker is ready.
+[RUNNER 2026-11-26 10:29:30Z INFO Listener] Version: 2.338.2
+√ Connected to GitHub
+2026-11-26 10:29:31Z: Listening for Jobs
+[RUNNER 2026-11-26 10:29:37Z INFO Terminal] WRITE LINE: 2026-11-26 10:29:37Z: Running job: helm
+2026-11-26 10:29:37Z: Running job: helm
+[WORKER 2026-11-26 10:29:38Z INFO Worker] Job message:
+[WORKER 2026-11-26 10:29:38Z INFO Worker]  {
+[WORKER 2026-11-26 10:29:38Z INFO Worker]   "jobDisplayName": "helm",
+[WORKER 2026-11-26 10:29:38Z INFO Worker]   "contextData": {
+[WORKER 2026-11-26 10:29:38Z INFO Worker]     "github": {
+[WORKER 2026-11-26 10:29:38Z INFO Worker]       "t": 2,
+[WORKER 2026-11-26 10:29:38Z INFO Worker]       "d": [
+[WORKER 2026-11-26 10:29:38Z INFO Worker]         {
+[WORKER 2026-11-26 10:29:38Z INFO Worker]           "k": "ref",
+[WORKER 2026-11-26 10:29:38Z INFO Worker]           "v": "refs/heads/main"
+[WORKER 2026-11-26 10:29:38Z INFO Worker]         },
+[WORKER 2026-11-26 10:29:38Z INFO Worker]         {
+[WORKER 2026-11-26 10:29:38Z INFO Worker]           "k": "repository",
+[WORKER 2026-11-26 10:29:38Z INFO Worker]           "v": "cairncloud/cairn-helm-chart"
+[WORKER 2026-11-26 10:29:38Z INFO Worker]         },
+[WORKER 2026-11-26 10:29:38Z INFO Worker]         {
+[WORKER 2026-11-26 10:29:38Z INFO Worker]           "k": "run_id",
+[WORKER 2026-11-26 10:29:38Z INFO Worker]           "v": "45801604487"
+[WORKER 2026-11-26 10:29:38Z INFO Worker]         },
+[WORKER 2026-11-26 10:29:38Z INFO Worker]         {
+[WORKER 2026-11-26 10:29:38Z INFO Worker]           "k": "run_number",
+[WORKER 2026-11-26 10:29:38Z INFO Worker]           "v": "22"
+[WORKER 2026-11-26 10:29:38Z INFO Worker]         },
+[WORKER 2026-11-26 10:29:38Z INFO Worker]         {
+[WORKER 2026-11-26 10:29:38Z INFO Worker]           "k": "workflow",
+[WORKER 2026-11-26 10:29:38Z INFO Worker]           "v": "ci"
+[WORKER 2026-11-26 10:29:38Z INFO Worker]         },
+[WORKER 2026-11-26 10:29:38Z INFO Worker]         {
+[WORKER 2026-11-26 10:29:38Z INFO Worker]           "k": "server_url",
+[WORKER 2026-11-26 10:29:38Z INFO Worker]           "v": "https://github.com"
+[WORKER 2026-11-26 10:29:38Z INFO Worker]         },
+[WORKER 2026-11-26 10:29:38Z INFO Worker]         {
+[WORKER 2026-11-26 10:29:38Z INFO Worker]           "k": "event",
+[WORKER 2026-11-26 10:29:38Z INFO Worker]           "v": {
+[WORKER 2026-11-26 10:29:38Z INFO Worker]             "t": 2,
+[WORKER 2026-11-26 10:29:38Z INFO Worker]             "d": [
+[WORKER 2026-11-26 10:29:38Z INFO Worker]               {
+[WORKER 2026-11-26 10:29:38Z INFO Worker]                 "k": "repository",
+[WORKER 2026-11-26 10:29:38Z INFO Worker]                 "v": {
+[WORKER 2026-11-26 10:29:38Z INFO Worker]                       "k": "full_name",
+[WORKER 2026-11-26 10:29:38Z INFO Worker]                       "v": "cairncloud/cairn-helm-chart"
+[WORKER 2026-11-26 10:29:38Z INFO Worker]                 }
+[WORKER 2026-11-26 10:29:38Z INFO Worker]               }
+[WORKER 2026-11-26 10:29:38Z INFO Worker]             ]
+[WORKER 2026-11-26 10:29:38Z INFO Worker]           }
+[WORKER 2026-11-26 10:29:38Z INFO Worker]         }
+[WORKER 2026-11-26 10:29:38Z INFO Worker]       ]
+[WORKER 2026-11-26 10:29:38Z INFO Worker]     }
+[WORKER 2026-11-26 10:29:38Z INFO Worker]   }
+[WORKER 2026-11-26 10:29:38Z INFO Worker]  }.
+[WORKER 2026-11-26 10:29:40Z INFO Worker]           "k": "repository",
+[WORKER 2026-11-26 10:29:40Z INFO Worker]           "v": "attacker/printed-by-a-step"
+2026-11-26 10:30:58Z: Job helm completed with result: Succeeded

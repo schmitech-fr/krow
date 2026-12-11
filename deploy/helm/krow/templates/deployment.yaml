@@ -1,0 +1,416 @@
+{{- if and .Values.ingress.enabled (not .Values.auth.enabled) (not .Values.ingress.acknowledgeNoAuth) (not .Values.ingress.annotations) }}
+{{- fail "ingress.enabled=true with no authentication. krow is reachable and anyone who reaches it can run arbitrary code in the jobs namespace. Pick one: auth.enabled=true for krow's own accounts and roles, ingress.annotations for an authentication middleware in front, or ingress.acknowledgeNoAuth=true if it is enforced another way (VPN, mesh, authenticating proxy)." }}
+{{- end }}
+
+{{- if and .Values.auth.enabled .Values.ingress.enabled (not .Values.auth.secureCookie) }}
+{{- fail "auth.enabled=true and ingress.enabled=true with auth.secureCookie=false. An Ingress means TLS, and a session cookie without Secure is a session readable by anything on the path. Set auth.secureCookie=true. (If this Ingress really is plain HTTP, that is the thing to fix.)" }}
+{{- end }}
+
+{{/*
+The same refusal for the other door.
+
+The guard above protects the route in from outside the cluster and used to be the
+only one, which left the in-cluster route ungated: the Service is a ClusterIP any
+pod can dial, and networkPolicy.ingressFrom defaulting to empty rendered a
+NetworkPolicy with no `from` — every workload in the cluster admitted. "Reaching
+the UI is equivalent to running code in the jobs namespace" is true of both doors,
+so both are gated.
+
+Empty now means the release namespace, which is safe and is almost certainly not
+where the ingress controller runs. Refusing that combination rather than rendering
+it is the point: the failure it produces is a 503 at the ingress with nothing in
+krow's logs, because the packet never arrives. That is a bad afternoon; this is a
+sentence naming the value to set.
+*/}}
+{{- if and (or .Values.ingress.enabled ((.Values.ingress.hooks | default dict).enabled)) .Values.networkPolicy.enabled (not .Values.networkPolicy.ingressFrom) (not .Values.networkPolicy.allowIngressFromAnySource) }}
+{{- fail "ingress.enabled=true (or ingress.hooks.enabled=true) with networkPolicy.enabled=true and networkPolicy.ingressFrom empty. The NetworkPolicy then admits only the release namespace, and your ingress controller is almost certainly elsewhere — every request would fail at the controller with nothing reaching krow. List the controller's namespace in networkPolicy.ingressFrom (its own namespace, if it runs alongside krow), or set networkPolicy.allowIngressFromAnySource=true to admit every pod in the cluster." }}
+{{- end }}
+
+{{- $mode := (.Values.deployment | default dict).mode | default "singleton" }}
+{{- if eq $mode "cluster" }}
+{{- fail "deployment.mode=cluster is declared but not implemented, and the chart will not render a Deployment krow cannot run. Cluster mode needs Postgres for the metadata (two migration dialects, one of them in the archive shared with KubeCron), Valkey for the login throttle alone, an answer for SSE resume that is not pub/sub, and a Lease for the archiving watcher. See the deployment.mode block in values.yaml for the full list and the reasoning. Use deployment.mode=singleton." }}
+{{- end }}
+{{- if not (has $mode (list "singleton" "cluster")) }}
+{{- fail (printf "deployment.mode=%s is not a mode. One of: singleton, cluster." $mode) }}
+{{- end }}
+
+# krow — the whole product: one Go binary, one SQLite file, no sidecars.
+#
+# replicas: 1 and strategy Recreate, both load-bearing:
+#   - the archive PVC is ReadWriteOnce, so two pods cannot mount it, which a
+#     rolling update would require;
+#   - v1 has no leader election, so a second replica would duplicate every
+#     apply (archiving would stay correct — Put upserts on pod UID — but
+#     applies would not). See docs/step0/06-failure-modes.md #10.
+#
+# The redeploy gap costs on-demand launches and costs scheduled runs nothing:
+# the CronJobs are in the cluster and kube-controller-manager triggers them.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "krow.fullname" . }}
+  labels:
+    {{- include "krow.labels" . | nindent 4 }}
+    app.kubernetes.io/component: krow
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "krow.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: krow
+  template:
+    metadata:
+      labels:
+        {{- include "krow.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: krow
+      annotations:
+        # Roll the pod when the catalog changes, so a new runtime is picked up
+        # without waiting for the in-process poll.
+        {{- if .Values.catalog.runtimes }}
+        checksum/catalog: {{ toYaml .Values.catalog.runtimes | sha256sum }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ include "krow.fullname" . }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        # The distroless image runs as 65532. A fresh block volume mounts
+        # root-owned, so have the kubelet chgrp it or the process cannot create
+        # meta.db. NFS-backed volumes ignore fsGroup — chown the export.
+        fsGroup: 65532
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: krow
+          image: {{ include "krow.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - -addr=:8080
+            - -data-dir=/data
+            - -catalog-dir=/etc/krow/catalog
+            - -jobs-namespace={{ include "krow.jobsNamespace" . }}
+            {{- if .Values.secrets.allowCreation }}
+            # Option B. Weakens the secrets guarantee from "krow never stores, reads or
+            # transmits a secret value" to "krow never stores or reads one; at your
+            # explicit request it forwards one, once". What stops krow reading one back
+            # is the code — every Secret read goes through the metadata-only client —
+            # and not the Role, which needs `list` for the library and would therefore
+            # return values to a client that asked for them.
+            - -allow-secret-creation
+            {{- end }}
+            - -git-image={{ .Values.jobs.gitImage }}
+            {{- /* The repository sync Job runs krow's own image: the one this Deployment runs. */}}
+            {{- $rs := .Values.repoSync | default dict }}
+            {{- if ne (toString $rs.enabled) "false" }}
+            - -repo-sync-image={{ include "krow.image" . }}
+            - -repo-sync-service-account={{ include "krow.fullname" . }}-repo-sync
+            {{- end }}
+            {{- /*
+              A plain `if` and no `default` guard, which is the exception to the rule three lines
+              below rather than a lapse. The trap is that `helm upgrade --reuse-values` leaves a
+              newly added key absent; here absent is falsey, and falsey is the default this switch
+              is supposed to have. So an upgrade that does not know about the key gets jobs with no
+              NetworkPolicy — which is exactly what it had before the key existed.
+            */}}
+            {{- if .Values.jobs.networkPolicies }}
+            - -job-network-policies
+            {{- end }}
+            {{- /*
+              The ServiceAccounts a job may run under besides the default one (audit SEC-56). Nested
+              `with` for the --reuse-values reason written out below at registry: a release whose stored
+              values predate the key renders it as nil, and absent must mean "the default account alone",
+              which is what the binary does with no flag. Never rendered empty, for the reason
+              -arc-repositories is not: an empty flag reads as configured and broken.
+            */}}
+            {{- with .Values.jobs }}
+            {{- with .serviceAccounts }}
+            - -job-service-accounts={{ join "," . }}
+            {{- end }}
+            {{- end }}
+            {{- /*
+              The namespace ARC scales its runner pods in, which krow watches and archives. krow
+              creates nothing there and its Role is list/watch on pods plus get on pods/log — this
+              flag is the whole of the coupling between the two products.
+
+              Passed only when `arc.enabled`, so an install that has not asked for it does not get a
+              second watcher by inheriting a default; an informer pointed at a namespace nobody
+              populates is a LIST that may be forbidden, and the RBAC error would be about a feature
+              the operator never turned on. `arc` is a new top-level key, hence `default dict`: see
+              the note at the top of arc-namespace.yaml for what --reuse-values does to one.
+            */}}
+            {{- $arc := .Values.arc | default dict }}
+            {{- if $arc.enabled }}
+            - -arc-namespace={{ include "krow.arcNamespace" . }}
+            {{- /*
+              Where each scale set's runs are linked back to: `name=url` pairs, comma-separated,
+              from arc.repositories. See krow.arcRepositories for why the order is by name.
+
+              Rendered only when there is at least one pair, and not as an empty flag. krow reads
+              an empty value as "no links", which is the same behaviour — but an empty
+              `-arc-repositories=` on the pod spec reads to somebody debugging a missing link as a
+              feature that is switched on and broken, when the truth is that nothing told the chart
+              which repository the scale set serves. Absent is the honest rendering of "nobody said",
+              and it is what an install with ARC elsewhere and no arc.repositories should show.
+
+              Inside the arc.enabled branch because the links describe rows only the ARC watcher
+              produces. Without it there are no observed runs to link, so the flag would be a value
+              nothing reads, and a value nothing reads is one that goes stale without a symptom.
+            */}}
+            {{- $repos := include "krow.arcRepositories" . }}
+            {{- if $repos }}
+            - -arc-repositories={{ $repos }}
+            {{- end }}
+            {{- end }}
+            {{- /*
+              Nested `with` rather than .Values.registry.mirror, and this is the third time this trap has
+              been paid for. `helm upgrade --reuse-values` reuses the previous release's values and does
+              not merge in a new chart's defaults, so on the upgrade that first ships a new top-level key
+              that key is *absent* — and `.Values.registry.mirror` is then a nil-pointer evaluation that
+              fails the whole template rather than rendering nothing.
+              `with` on a missing map is simply falsey. Every new top-level value in this chart should be
+              read this way; the earlier two occurrences were an empty hosts list and an empty
+              secretKeyRef key, and TestNewValuesSurviveReuseValues covers the shape.
+            */}}
+            {{- with .Values.limits }}
+            {{- with .maxActiveDeadlineSeconds }}
+            - -max-active-deadline={{ . }}
+            {{- end }}
+            {{- end }}
+            {{- with .Values.registry }}
+            {{- with .mirror }}
+            - -registry-mirror={{ . }}
+            {{- end }}
+            {{- with .imagePullSecrets }}
+            - -image-pull-secrets={{ join "," . }}
+            {{- end }}
+            {{- end }}
+            {{- if .Values.crd.enabled }}
+            # The GitOps door. `with` rather than a bare reference for the --reuse-values reason
+            # stated below: `helm upgrade --reuse-values` renders a value added since the
+            # last install as nil, and `-crd-namespace=` would make krow watch the empty string —
+            # which the dynamic client reads as *every* namespace.
+            - -crd
+            {{- with .Values.crd.namespace }}
+            - -crd-namespace={{ . }}
+            {{- end }}
+            # Which organisation repositories and inventories from git belong to. `with` for the same
+            # --reuse-values reason as above — this key is newer, so an existing release renders it as
+            # nil — and absent is the right fallback here: the binary's own default is the "default"
+            # organisation it ensures at startup. See values.yaml for why a resource may not name one.
+            {{- with .Values.crd.organisation }}
+            - -crd-organisation={{ . }}
+            {{- end }}
+            {{- end }}
+            {{- if .Values.auth.enabled }}
+            - -auth
+            - -bootstrap-admin={{ .Values.auth.bootstrapUsername }}
+            - -session-idle={{ .Values.auth.sessionIdle }}
+            {{- with .Values.auth.trustedProxyCIDRs }}
+            - -trusted-proxy-cidrs={{ if kindIs "slice" . }}{{ join "," . }}{{ else }}{{ . }}{{ end }}
+            {{- end }}
+            - -session-max={{ .Values.auth.sessionMax | default "168h" }}
+            {{- if .Values.auth.secureCookie }}
+            - -auth-secure-cookie
+            {{- end }}
+            {{- with .Values.auth.oidc }}
+            {{- if .issuer }}
+            - -oidc-issuer={{ .issuer }}
+            - -oidc-client-id={{ .clientID }}
+            - -oidc-redirect-url={{ .redirectURL }}
+            # `default` on every one of these, and it is not belt-and-braces: `helm
+            # upgrade --reuse-values` renders a key added since the last install as nil, and an empty
+            # -oidc-default-role would leave every federated user with a role that is not a role.
+            - -oidc-groups-claim={{ .groupsClaim | default "groups" }}
+            - -oidc-default-role={{ .defaultRole | default "viewer" }}
+            {{- with .usernameClaim }}
+            - -oidc-username-claim={{ . }}
+            {{- end }}
+            {{- with .scopes }}
+            - -oidc-scopes={{ . }}
+            {{- end }}
+            {{- with .roleMap }}
+            - -oidc-role-map={{ . }}
+            {{- end }}
+            {{- with .organisationMap }}
+            - -oidc-organisation-map={{ . }}
+            {{- end }}
+            {{- with .label }}
+            - -oidc-label={{ . }}
+            {{- end }}
+            {{- if .only }}
+            - -oidc-only
+            {{- end }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: 8080
+          # ONE env: block, and it has to stay one.
+          #
+          # A container may carry only one `env:` key. A second one is not a merge and not an error:
+          # YAML takes the last and silently discards the first. That shipped once — adding the forge
+          # variables in their own `env:` dropped KROW_JOBS_NAMESPACE out of the rendered Deployment,
+          # and nothing failed because the same value also arrives as an argument. The next env-only
+          # value would have vanished the same way, with no symptom. TestTheContainerHasExactlyOneEnvBlock
+          # is what keeps this from happening again; add new variables *inside* here.
+          env:
+            # Present for completeness: krow uses rest.InClusterConfig() and
+            # reads no kubeconfig. There is nothing to configure here.
+            - name: KROW_JOBS_NAMESPACE
+              value: {{ include "krow.jobsNamespace" . }}
+            {{- if .Values.auth.enabled }}
+            # Nested `with` and not `if and .Values.auth.oidc.issuer ...`, which is what this was and
+            # which is the trap TestNewValuesSurviveReuseValues exists for: `helm upgrade
+            # --reuse-values` renders a block added since the last install as nil, and a *field access*
+            # through a nil map fails the whole template rather than rendering empty. The args block
+            # above already guarded itself this way; this env entry did not, so an install upgrading
+            # onto any new auth.oidc key got "nil pointer evaluating interface {}.issuer" and no
+            # Deployment at all.
+            {{- with .Values.auth.oidc }}
+            {{- if .issuer }}
+            {{- with .clientSecret }}
+            {{- if .existingSecret }}
+            # The OIDC client secret, from a Secret and never from a flag. Same rule as the GitHub
+            # token: a secret on a command line is a secret in every `ps` listing and in the pod spec.
+            - name: KROW_OIDC_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .existingSecret }}
+                  key: {{ .key | default "KROW_OIDC_CLIENT_SECRET" }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
+            {{- if include "krow.oidcCASecret" . }}
+            # The issuer's internal CA, trusted beside the system roots. A path rather than the
+            # certificate itself, so rotating the CA is a Secret update and a restart.
+            - name: KROW_OIDC_CA_FILE
+              value: /etc/krow/oidc-ca/ca.crt
+            {{- end }}
+            {{- if and .Values.auth.enabled .Values.auth.resetPasswordSecret }}
+            # The documented way back in when the only administrator's password is lost.
+            #
+            # A separate Secret from the bootstrap one on purpose. The bootstrap password is read only
+            # when the account table is empty; making it authoritative on every start would revert a
+            # chosen password on every pod restart — a node drain or a chart upgrade would lock the
+            # administrator out of their own account. A recovery is something you ask for once.
+            #
+            # Remove this value once you are back in. Left in place it re-applies on every start,
+            # which is a permanent way in for anyone who can read that Secret.
+            - name: KROW_RESET_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.auth.resetPasswordSecret }}
+                  key: {{ .Values.auth.resetPasswordSecretKey | default "KROW_RESET_ADMIN_PASSWORD" }}
+            {{- end }}
+            {{- if .Values.forge.github.webhookExistingSecret }}
+            # The webhook secret. Independent of forge.github.api on purpose: receiving a delivery
+            # and calling the API out are two different capabilities, and an install may legitimately
+            # want one without the other — a cluster with no outbound route to GitHub can still
+            # receive a hook through an Ingress.
+            #
+            # Absent, the route refuses every delivery. That is the safe default and the reason there
+            # is no inline value: this secret lets its holder run code in the jobs namespace.
+            - name: KROW_GITHUB_WEBHOOK_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.forge.github.webhookExistingSecret }}
+                  key: {{ .Values.forge.github.webhookExistingSecretKey | default "KROW_GITHUB_WEBHOOK_SECRET" }}
+            {{- end }}
+            {{- range ((.Values.notify | default dict).targets | default list) }}
+            {{- if not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" (.name | default "")) }}
+            {{- fail (printf "notify.targets: %q is not a target name; use a DNS label such as default or platform-alerts" (.name | default "")) }}
+            {{- end }}
+            # Notification target "{{ .name }}". The URL is a credential — anyone holding a chat webhook
+            # posts as that integration — so it comes from a Secret and is never a value here.
+            - name: {{ if eq .name "default" }}KROW_NOTIFY_URL{{ else }}KROW_NOTIFY_{{ .name | upper | replace "-" "_" }}_URL{{ end }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required (printf "notify.targets[%s].existingSecret is required: the Secret holding the webhook URL" .name) .existingSecret }}
+                  key: {{ .existingSecretKey | default "url" }}
+            {{- end }}
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- if and .Values.auth.enabled (or .Values.auth.existingSecret .Values.auth.bootstrapPassword) }}
+          # The bootstrap password, from a Secret rather than an argument.
+          #
+          # An `args` entry would put it in the pod spec, where `kubectl get pod -o yaml`, every
+          # events feed and every audit log that records object contents would keep it. envFrom keeps
+          # it in the one object designed to hold it — and krow reads it once, when the account table
+          # is empty, then ignores it for the life of the install.
+          #
+          # envFrom rather than a keyed env entry because the Secret's key already matches the
+          # variable krow reads, so there is nothing to rename and nothing to keep in step.
+          envFrom:
+            - secretRef:
+                name: {{ .Values.auth.existingSecret | default (printf "%s-bootstrap" (include "krow.fullname" .)) }}
+          {{- end }}
+          {{- include "krow.probes" . | nindent 10 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            {{- if .Values.catalog.runtimes }}
+            - name: catalog
+              mountPath: /etc/krow/catalog
+              readOnly: true
+            {{- end }}
+            {{- if include "krow.oidcCASecret" . }}
+            - name: oidc-ca
+              mountPath: /etc/krow/oidc-ca
+              readOnly: true
+            {{- end }}
+            {{- with .Values.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ include "krow.fullname" . }}-data
+        {{- if .Values.catalog.runtimes }}
+        - name: catalog
+          configMap:
+            name: {{ include "krow.fullname" . }}-catalog
+        {{- end }}
+        {{- with include "krow.oidcCASecret" . }}
+        # Only the CA key, projected as ca.crt whatever the Secret calls it, so the path krow is
+        # given never depends on the key name.
+        - name: oidc-ca
+          secret:
+            secretName: {{ . }}
+            items:
+              - key: {{ include "krow.oidcCAKey" $ | quote }}
+                path: ca.crt
+        {{- end }}
+        {{- with .Values.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

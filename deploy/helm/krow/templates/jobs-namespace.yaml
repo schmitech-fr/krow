@@ -1,0 +1,46 @@
+{{- if .Values.jobs.createNamespace }}
+# The namespace emitted workloads land in, and nothing else.
+#
+# Pod Security Standard `restricted` is enforced here rather than merely warned
+# about, because the code that runs in this namespace is supplied by whoever can
+# reach the UI. The emitter already sets every field `restricted` requires
+# (runAsNonRoot, readOnlyRootFilesystem, drop ALL, seccomp RuntimeDefault), so
+# enforcement should never reject a krow-generated pod — and if it ever does,
+# that is a bug in the emitter surfacing loudly instead of a workload quietly
+# running with more privilege than intended.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ include "krow.jobsNamespace" . }}
+  labels:
+    {{- include "krow.labels" . | nindent 4 }}
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+  annotations:
+    # Helm would delete this namespace on `helm uninstall`, taking every running
+    # Job and every CronJob with it. Deleting scheduled work has to be an
+    # explicit act, not a side effect of removing the product that created it —
+    # the same reason deleting a definition in the UI leaves its CronJob alone.
+    helm.sh/resource-policy: keep
+{{- end }}
+{{- if .Values.jobs.createServiceAccount }}
+---
+# The identity emitted workloads run as. It holds no Role and no RoleBinding,
+# here or anywhere: a batch job needs no API access, and giving it any would
+# make every script that runs here a potential path into the cluster.
+#
+# automountServiceAccountToken: false means the token is not even projected
+# into the pod, so a compromised script has no credential to steal — not a
+# useless one, none.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "krow.jobServiceAccount" . }}
+  namespace: {{ include "krow.jobsNamespace" . }}
+  labels:
+    {{- include "krow.labels" . | nindent 4 }}
+    app.kubernetes.io/component: job
+automountServiceAccountToken: false
+{{- end }}

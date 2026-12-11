@@ -1,0 +1,32 @@
+# On demand and no schedule: the play reboots nothing, but it does dist-upgrade whatever the inventory
+# names, control planes included, so the trigger stays a person pressing Run.
+apiVersion: krow.dev/v1alpha1
+kind: JobTemplate
+metadata:
+  name: update-fleet
+spec:
+  displayName: Update the fleet (apt full-upgrade)
+  description: >-
+    apt update, full-upgrade and autoremove across the inventory, then a report of disk usage flagging
+    any filesystem above 80%. Reboots nothing; it only says when a host asked for one.
+  runtime: ansible-2.21
+  entrypoint: playbooks/update.yml
+  credentials: [machine-identity]
+  options:
+    # Ansible's default of 5 is slow across a fleet and this play spends its time waiting on apt.
+    - name: forks
+      value: "10"
+  execution:
+    # A half-upgraded fleet is not improved by starting again from the top.
+    backoffLimit: 0
+    activeDeadlineSeconds: 3600
+    ttlSecondsAfterFinished: 86400
+  resources:
+    cpuRequest: 100m
+    cpuLimit: "1"
+    memoryRequest: 256Mi
+    memoryLimit: 1Gi
+  network:
+    # https and not dns-only: the clone container reaches the forge over 443 and krow emits no rule for
+    # that by itself. SSH to the hosts is opened by the inventory, not here.
+    egressMode: https

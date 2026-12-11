@@ -1,0 +1,36 @@
+{{- if .Values.ingress.enabled }}
+# Classic Kubernetes Ingress. One backend, one path — krow is a single binary
+# serving both the UI and its own assets.
+#
+# krow has no authentication. Anyone who can reach this host can create a Job
+# that runs arbitrary code in the cluster. The chart refuses to render this
+# unless you either attach an authentication middleware through annotations or
+# set ingress.acknowledgeNoAuth (see the check in deployment.yaml).
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "krow.fullname" . }}
+  labels:
+    {{- include "krow.labels" . | nindent 4 }}
+  {{- with .Values.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  ingressClassName: {{ .Values.ingress.className }}
+  rules:
+    - host: {{ .Values.ingress.host }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "krow.fullname" . }}
+                port:
+                  number: 8080
+  {{- with .Values.ingress.tls }}
+  tls:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+{{- end }}

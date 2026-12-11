@@ -1,0 +1,68 @@
+name: Bug report
+description: Something behaves differently from how it is documented or intended.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please do **not** report anything security-relevant here — a way to reach a Secret,
+        a namespace or a permission that should be out of reach. See
+        [SECURITY.md](../blob/main/SECURITY.md) for the private channel.
+
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what happened, and what you expected instead.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: mode
+    attributes:
+      label: How is krow running?
+      options:
+        - "--demo (in-process fake cluster)"
+        - Against a real cluster, in-cluster
+        - Against a real cluster, via KROW_DEV_KUBECONFIG
+        - docker compose
+    validations:
+      required: true
+
+  - type: textarea
+    id: debuginfo
+    attributes:
+      label: Output of GET /debug/info
+      description: >
+        Prints the configuration, the loaded runtimes and the schema versions. It contains
+        no secret values and is safe to paste.
+      render: json
+    validations:
+      required: false
+
+  - type: textarea
+    id: manifest
+    attributes:
+      label: The emitted manifest, if one is involved
+      description: >
+        The YAML krow produced. If the bug is about what reaches the cluster, this is the
+        most useful thing in the report.
+      render: yaml
+    validations:
+      required: false
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant log lines
+      description: krow logs JSON to stdout. Redact anything you need to.
+      render: shell
+    validations:
+      required: false
+
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit
+    validations:
+      required: true

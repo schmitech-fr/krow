@@ -1,0 +1,159 @@
+{{/*
+The namespace ARC's runner pods land in, and which krow watches.
+
+The helper lives here rather than in _helpers.tpl because its only other callers are the Role in
+rbac.yaml and the flag in deployment.yaml, and the containment story reads better as one file. A
+`define` is global whichever file it sits in.
+
+Every read goes through `default dict`, because `arc` is a new top-level key: `helm upgrade
+--reuse-values` reuses the *stored* values and merges in none of the new chart's defaults, so
+`.Values.arc` is nil on the upgrade that first ships it — and `.Values.arc.enabled` on nil fails
+the whole render, not only this file. See TestNewValuesSurviveReuseValues.
+*/}}
+{{- define "krow.arcNamespace" -}}
+{{- $a := .Values.arc | default dict -}}
+{{- $a.namespace | default (printf "%s-arc" (include "krow.fullname" .)) -}}
+{{- end -}}
+
+{{- $a := .Values.arc | default dict }}
+{{- if and $a.enabled (ne (toString $a.createNamespace) "false") }}
+# The namespace ARC scales its runner pods in — and nothing else.
+#
+# WHO OWNS IT. This chart, unless told otherwise, and that is a decision rather than a default.
+# ARC's own `gha-runner-scale-set` chart installs *into* a namespace and never creates one, and
+# `helm install --create-namespace` makes a bare namespace: no PodSecurity labels, no
+# NetworkPolicy, no quota. So the namespace exists either way and the containment does not — a
+# failure that looks exactly like success. If the namespace is already someone else's (a platform
+# team's, ArgoCD's, an earlier --create-namespace), set arc.createNamespace=false — Helm refuses to
+# adopt an object another release owns and the install fails naming it. That switch gates this
+# object and nothing else: the NetworkPolicy, the quota and krow's Role still render into the
+# namespace, because they apply to one somebody else made. What is lost is what lives on the
+# namespace itself, the PodSecurity labels, and the value says how to apply them by hand.
+#
+# WHY IT IS NOT THE JOBS NAMESPACE. A runner pod executes whatever a workflow file says, which
+# means whoever can open a pull request chooses the code. That is a different threat from an
+# ordinary krow job, whose author had to get through the UI — and the jobs namespace is where the
+# machine SSH keys and vault passwords are mounted. The two share nothing: not a namespace, not a
+# ServiceAccount, not a NetworkPolicy, not a quota.
+#
+# krow writes nothing here. Its Role in this namespace is list/watch on pods and get on pods/log,
+# which is the whole of what archiving a run needs — see rbac.yaml.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ include "krow.arcNamespace" . }}
+  labels:
+    {{- include "krow.labels" . | nindent 4 }}
+    app.kubernetes.io/component: arc
+    # `baseline` by default and settable, which is a large part of why this namespace exists
+    # separately — see the note on the value. enforce/audit/warn are set together so the
+    # admission decision and what an operator sees in the logs cannot disagree.
+    pod-security.kubernetes.io/enforce: {{ $a.podSecurity | default "baseline" }}
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/audit: {{ $a.podSecurity | default "baseline" }}
+    pod-security.kubernetes.io/warn: {{ $a.podSecurity | default "baseline" }}
+  annotations:
+    # Kept on `helm uninstall`, unlike the runner namespace this replaces, and for a reason that
+    # only applies now that the tenant is another product: deleting this namespace would take
+    # ARC's AutoscalingRunnerSets, its listeners and any in-flight runner with it. Removing krow
+    # must not uninstall somebody else's release as a side effect — the same rule the jobs
+    # namespace carries for scheduled work.
+    helm.sh/resource-policy: keep
+{{- end }}
+{{- $np := $a.networkPolicy | default dict }}
+{{- if and $a.enabled $np.enabled }}
+---
+# What a runner pod may reach.
+#
+# A workflow needs GitHub and a package registry and must not need anything inside the cluster: a
+# pull request that can open a connection to 10.0.0.0/8 is a pull request that has reached your
+# network. So egress is expressed as "the internet minus RFC1918 and link-local" — an ipBlock with
+# `except` — and the except list is the control, not the cidr.
+#
+# ARC ships no NetworkPolicy of its own. This is the one krow keeps carrying, because the threat
+# did not go away when krow stopped launching the runners itself.
+#
+# Inert unless the CNI implements policies (plain Flannel ignores them entirely), which is the same
+# caveat the emitted per-job policy carries. On a cluster that does not enforce them, the namespace
+# boundary is what is left and this is decoration.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "krow.fullname" . }}-arc
+  namespace: {{ include "krow.arcNamespace" . }}
+  labels:
+    {{- include "krow.labels" . | nindent 4 }}
+    app.kubernetes.io/component: arc
+spec:
+  # Every pod in the namespace. There is nothing here but ARC's runners, and a selector would mean
+  # a pod that missed a label was a pod with no policy at all — and ARC chooses those labels, not
+  # this chart.
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  # No ingress rule at all, which with Ingress in policyTypes denies everything. Nothing should be
+  # able to reach a runner pod: it is a client of GitHub, never a server. ARC does not connect to
+  # its runners either — its listener polls GitHub and its controller talks to the apiserver, and
+  # neither is ingress to a pod. krow reading a runner's log is not ingress either: that goes
+  # apiserver to kubelet, not over the pod network.
+  ingress: []
+  egress:
+    {{- if $np.allowDNS }}
+    # Cluster DNS. Both protocols: a resolver falls back to TCP for a large response, and a
+    # UDP-only rule then fails intermittently — the worst kind of failure.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    {{- end }}
+    {{- with $np.allowEgressCIDRs }}
+    # No `ports`, so this is every port to those addresses. A workflow reaches an SSH remote, a
+    # proxy and a registry on ports nobody can enumerate in advance, and a port list that has to be
+    # widened per repository is one that ends up as 0-65535 anyway.
+    #
+    # Each `except` entry must sit inside the cidr it hangs off, or the apiserver refuses the
+    # object outright — so narrowing allowEgressCIDRs means narrowing exceptCIDRs with it.
+    - to:
+        {{- range . }}
+        - ipBlock:
+            cidr: {{ . }}
+            {{- with $np.exceptCIDRs }}
+            except:
+              {{- toYaml . | nindent 14 }}
+            {{- end }}
+        {{- end }}
+    {{- end }}
+{{- end }}
+{{- $q := $a.resourceQuota | default dict }}
+{{- if and $a.enabled $q.enabled }}
+---
+# The ceiling on what workflows may consume.
+#
+# A runaway or hostile workflow — a fork's pull request, a loop in a matrix — must not be able to
+# take the cluster. ARC's `maxRunners` bounds one scale set; this bounds the namespace, across
+# every scale set an operator installs into it, whatever their values say.
+#
+# Note what a quota on `limits.*` costs, because ARC walks straight into it: every pod created here
+# must declare limits or the apiserver refuses it, and ARC's default runner spec declares none. The
+# symptom is jobs queueing on GitHub with no pod ever appearing, and the reason is an event on the
+# AutoscalingRunnerSet rather than anywhere krow can see. The fix is
+# `template.spec.containers[0].resources.limits` in the gha-runner-scale-set values — or
+# arc.resourceQuota.enabled=false, which means nothing bounds this namespace at all.
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: {{ include "krow.fullname" . }}-arc
+  namespace: {{ include "krow.arcNamespace" . }}
+  labels:
+    {{- include "krow.labels" . | nindent 4 }}
+    app.kubernetes.io/component: arc
+spec:
+  hard:
+    pods: {{ $q.maxPods | default "20" | quote }}
+    limits.cpu: {{ $q.limitsCPU | default "8" | quote }}
+    limits.memory: {{ $q.limitsMemory | default "16Gi" | quote }}
+{{- end }}

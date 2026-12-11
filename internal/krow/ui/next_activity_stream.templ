@@ -1,0 +1,84 @@
+package ui
+
+// NextActivityStreamPage is the Activity Stream in the modern skin: who changed what, when. Same
+// filter (a plain GET form, so a filtered stream is an address), same rows, same cursor.
+templ NextActivityStreamPage(nav Nav, v ActivityStreamView) {
+	@NextLayout(nav) {
+		@pageHeader("Activity Stream", "")
+		<form class="mb-4 flex flex-wrap items-center gap-2" method="get" action="/activity-stream">
+			<label class="relative min-w-0 flex-1 basis-56">
+				<span class="sr-only">Who</span>
+				<span class="pointer-events-none absolute inset-y-0 left-3 grid place-items-center text-ink-3">
+					@icon("search", "size-4")
+				</span>
+				<input class="h-9 w-full rounded-lg border border-line bg-surface pr-3 pl-9 text-[13.5px] placeholder:text-ink-3 focus:border-accent focus:ring-2 focus:ring-accent/20 focus:outline-none" type="search" name="actor" value={ v.Actor } placeholder="Account name" autocomplete="off"/>
+			</label>
+			@nextSelect("kind", "Kind") {
+				@option("", "Any kind", v.Kind == "")
+				for _, k := range v.Kinds {
+					@option(k, k, v.Kind == k)
+				}
+			}
+			<button class={ btnClass("secondary") } type="submit">
+				@icon("filter", "size-4 text-ink-2")
+				Filter
+			</button>
+			if v.Actor != "" || v.Kind != "" {
+				<a class="inline-flex h-9 items-center gap-1.5 rounded-lg px-3 text-[13.5px] text-ink-2 hover:bg-sunken hover:text-ink" href="/activity-stream">
+					@icon("x", "size-4")
+					Clear
+				</a>
+			}
+		</form>
+		if len(v.Rows) == 0 {
+			@card("") {
+				@emptyState("stream", "Nothing recorded", "")
+			}
+		} else {
+			@tableWrap() {
+				<thead>
+					<tr>
+						@th("When", "w-28 sm:w-36")
+						@th("Who", "w-28 sm:w-44")
+						@th("What", "")
+						@th("Kind", "w-28 max-md:hidden")
+					</tr>
+				</thead>
+				<tbody>
+					for _, r := range v.Rows {
+						if r.Href != "" {
+							<tr { rowAttrs(r.Href)... }>
+								@nextActivityCells(r)
+							</tr>
+						} else {
+							<tr>
+								@nextActivityCells(r)
+							</tr>
+						}
+					}
+				</tbody>
+			}
+			if v.Next != "" {
+				<div class="mt-4 flex justify-center">
+					@btnSecondary(v.NextHref(), "Older", "")
+				</div>
+			}
+		}
+	}
+}
+
+// nextActivityCells is one entry. The object is the link where it still has a page under the name it
+// had; the verb and the object share a cell and a tooltip, so a long name is cut, not wrapped.
+templ nextActivityCells(r ActivityRow) {
+	<td class="truncate px-4 py-2.5 text-ink-2" title={ r.WhenAbs }>{ r.When }</td>
+	@cell(r.Actor, "")
+	<td class="truncate px-4 py-2.5" title={ r.Verb + " " + r.Object }>
+		{ r.Verb }
+		if r.Href != "" {
+			<a class="font-mono text-[12.5px] hover:text-accent" href={ templ.SafeURL(r.Href) }>{ r.Object }</a>
+		} else {
+			<span class="font-mono text-[12.5px]">{ r.Object }</span>
+		}
+	</td>
+	@cell(r.Kind, "text-ink-3 max-md:hidden")
+}

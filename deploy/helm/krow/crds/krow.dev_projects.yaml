@@ -1,0 +1,161 @@
+# The Project custom resource: the git repositories a job clones from, declarable in git.
+#
+# It is the fourth and last kind krow reads, and it closes the loop the other three left open. A
+# Definition has been declarable since the CRD existed and an Inventory since 2026-08-10; the
+# repository a definition clones from could only ever be registered on a screen.
+#
+# That gap was not merely inconvenient, and the reason is a rule this product will not give up. Since
+# 2026-08-03 the authoring form offers **no free-text clone URL at all** — the URL a job clones comes
+# from a library row and never from a request body, so that whoever can reach the form cannot decide
+# which code runs. Right, and it made the gap total: a Definition CR naming `projectRef: infra` was
+# refused in a cluster where nothing could create `infra`, and the remedy was "open the web UI",
+# which is the sentence a GitOps installation exists to never have to read.
+#
+# ## What is safe to put here, and why
+#
+# Every field of the spec is readable by anyone who can read the resource, so none may be
+# confidential — and none is.
+#
+#   * `credentialRef` is a **name**, exactly as it is on a Definition. The resolved Secret name is
+#     derived by krow from the credential the name picks out, and has no property in any schema krow
+#     ships. A CR cannot name a Secret.
+#   * `knownHosts` is a host key, **public by construction**: every client is handed one on connect,
+#     which is all `ssh-keyscan` does. Keeping it where krow can read it back is what lets a screen
+#     say the file is keyed on the wrong host, which is a failure that took two bug reports to
+#     diagnose while it lived in a Secret.
+#
+# There is no field here that could carry material krow never stores, which is precisely what a
+# `Credential` CR would have needed — and is why that one is closed permanently. GitOps over
+# credentials belongs to External Secrets or Sealed Secrets, beside krow.
+#
+# ## What it deliberately cannot say
+#
+# Its organisation. Like every other kind here, the instance decides once with `--crd-organisation`:
+# a CR naming its own owner would turn write access to one namespace of objects into write access to
+# every team's library, and the object a pipeline applies is not reviewed by the team that receives
+# it.
+#
+# ## Helm and this directory
+#
+# Files under `crds/` are installed on first install and **never upgraded** by `helm upgrade`. A
+# cluster that already has krow needs this applied by hand:
+#
+#     kubectl apply -f deploy/helm/krow/crds/krow.dev_projects.yaml
+#
+# That is Helm's documented behaviour and not something the chart can work around. It is also why a
+# krow that cannot watch this resource logs and carries on rather than failing: an instance whose
+# repositories are all registered on the screen is a working instance.
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: projects.krow.dev
+spec:
+  group: krow.dev
+  scope: Namespaced
+  names:
+    kind: Project
+    listKind: ProjectList
+    plural: projects
+    singular: project
+    shortNames: [kproj]
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - name: URL
+          type: string
+          jsonPath: .spec.url
+        - name: Stored
+          type: boolean
+          jsonPath: .status.stored
+        - name: Message
+          type: string
+          jsonPath: .status.message
+        - name: Age
+          type: date
+          jsonPath: .metadata.creationTimestamp
+      schema:
+        openAPIV3Schema:
+          type: object
+          required: [spec]
+          properties:
+            spec:
+              type: object
+              required: [url]
+              properties:
+                displayName:
+                  type: string
+                  maxLength: 4096
+                  description: What the lists call it. The resource's own name is what a Definition references.
+                description:
+                  type: string
+                  maxLength: 4096
+
+                url:
+                  type: string
+                  description: >-
+                    The clone URL: https://, ssh:// or scp-style (git@host:path). Checked by
+                    model.CheckCloneURL, not by this schema — which is the difference worth knowing
+                    before adding a pattern here. A regular expression can say this looks like a
+                    URL; it is the Go check that refuses `ext::sh -c ...`, refuses a URL carrying an
+                    embedded token, and decides which transports are allowed at all. A refusal
+                    appears in .status.message naming the field.
+
+                defaultRefKind:
+                  type: string
+                  enum: ["", commit, branch]
+                  description: >-
+                    How defaultRevision is read. Empty means commit, which is what every repository
+                    registered before this field existed meant. This pre-fills the jobs authored from
+                    this repository and does nothing else — a definition carries its own copy, so
+                    changing it here does not reach back into jobs already written.
+                defaultRevision:
+                  type: string
+                  description: The commit or the branch, per defaultRefKind. Pre-fills; never executed from here.
+                defaultPath:
+                  type: string
+                  description: >-
+                    Subdirectory inside the repository, pre-filled into new jobs. Must be relative
+                    and must not contain `..`.
+                defaultEntrypoint:
+                  type: string
+                  description: The file a new job runs by default. Pre-fills only.
+
+                credentialRef:
+                  type: string
+                  description: >-
+                    The name of a credential in krow's library — a name, never a Secret. Leave it
+                    empty for a public repository. The credential has to exist and has to be one
+                    that can authenticate a clone (a git-token or an ssh key); a CR naming one that
+                    does not is refused, with .status.message saying which. Credentials are
+                    deliberately not declarable as custom resources: one *is* a Secret krow created,
+                    and a CR would have to either name that Secret or carry its value.
+
+                knownHosts:
+                  type: string
+                  description: >-
+                    The forge's host key, in ssh-keyscan format, keyed on the host in `url`. Required
+                    for a clone over ssh and meaningless for https, which TLS verifies instead. Not a
+                    secret and deliberately declarable here — every client is handed a host key on
+                    connect. An entry keyed on anything but the string ssh looks up is read by
+                    nobody, so the check is on the host in the URL and not merely on the file being
+                    parseable: `ssh-keyscan github.com` pasted onto a repository cloning from
+                    git.example.int is a file that is correct, complete, and useless.
+
+            status:
+              type: object
+              x-kubernetes-preserve-unknown-fields: true
+              properties:
+                stored:
+                  type: boolean
+                projectID:
+                  type: string
+                message:
+                  type: string
+                observedGeneration:
+                  type: integer
+                observedAt:
+                  type: string

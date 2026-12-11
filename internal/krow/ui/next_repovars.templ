@@ -1,0 +1,139 @@
+package ui
+
+import (
+	"fmt"
+	"strings"
+)
+
+// syncBadge is a repository's variables in one pill, the facts behind it in the tooltip.
+templ syncBadge(s SyncState) {
+	{{ text, tone := s.Badge() }}
+	<span class="inline-flex font-mono" title={ s.Tip() }>
+		@pill(text, tone)
+	</span>
+}
+
+// nextInventoryVars is the inventory page's Variables card: the sources, then one row per host.
+templ nextInventoryVars(inventoryID string, v InventoryVars) {
+	@card("mt-4 overflow-hidden") {
+		@cardHead("Variables", "") {
+			<div class="flex flex-wrap items-center gap-2">
+				for _, src := range v.Sources {
+					<span class="inline-flex items-center gap-1.5 text-[12.5px] text-ink-2" title={ strings.Join(src.Templates, ", ") }>
+						<span class="font-mono">{ src.Label() }</span>
+						@syncBadge(src.Sync)
+					</span>
+				}
+			</div>
+		}
+		if len(v.Sources) == 0 {
+			@emptyState("code", "No repository", "")
+		} else {
+			<ul class="divide-y divide-line">
+				for _, h := range v.Hosts {
+					<li>
+						<a class="flex items-center justify-between gap-3 px-5 py-2.5 hover:bg-surface-2" href={ templ.SafeURL(hostURL(inventoryID, h.Host)) }>
+							<span class="truncate font-mono text-[13px] font-semibold">{ h.Host }</span>
+							<span class="flex shrink-0 items-center gap-2">
+								if h.Vault > 0 {
+									@pill(fmt.Sprintf("%d vault", h.Vault), "muted")
+								}
+								<span class="text-[12.5px] text-ink-3">{ fmt.Sprint(h.Count) }</span>
+								@icon("chevron", "size-4 text-ink-3")
+							</span>
+						</a>
+					</li>
+				}
+			</ul>
+		}
+	}
+}
+
+// NextHostVarsPage is one machine: per source, every variable the repository defines for it.
+templ NextHostVarsPage(nav Nav, v HostVarsView) {
+	@NextLayout(nav) {
+		@pageHeader(v.Host, "") {
+			@btnSecondary("/inventories/"+v.InventoryID+"/edit", v.Inventory, "")
+		}
+		<div class="mb-4 flex flex-wrap items-center gap-1.5">
+			<span class="text-[12.5px] text-ink-3">Groups</span>
+			for _, g := range append([]string{"all"}, v.Groups...) {
+				@tag(g)
+			}
+		</div>
+		if len(v.Sources) == 0 {
+			@card("") {
+				@emptyState("code", "No repository", "")
+			}
+		}
+		for _, src := range v.Sources {
+			@card("mb-4 overflow-hidden") {
+				@cardHead(src.Label(), "") {
+					@syncBadge(src.Sync)
+				}
+				if len(src.Vars) == 0 && len(src.Files) == 0 {
+					@emptyState("code", "No variable", "")
+				} else {
+					<div class="overflow-x-auto">
+						<table class="w-full min-w-[520px] table-fixed text-left text-[13px]">
+							<thead>
+								<tr class="border-b border-line text-[11.5px] uppercase tracking-wider text-ink-3">
+									<th class="w-[34%] px-5 py-2 font-medium">Variable</th>
+									<th class="px-5 py-2 font-medium">Value</th>
+									<th class="w-40 px-5 py-2 font-medium"></th>
+								</tr>
+							</thead>
+							<tbody class="divide-y divide-line">
+								for _, x := range src.Vars {
+									<tr>
+										<td class="truncate px-5 py-2 font-mono font-semibold" title={ x.Origin() }>{ x.Name }</td>
+										<td class="px-5 py-2">
+											if x.Vault {
+												<span class="text-ink-3">vault</span>
+											} else {
+												@monoVal(x.Value)
+											}
+										</td>
+										<td class="px-5 py-2">
+											<span class="flex flex-wrap justify-end gap-1.5">
+												if x.Vault {
+													@pill("vault", "muted")
+												}
+												if len(x.OverriddenBy) > 0 {
+													<span class="inline-flex" title={ "-e: " + strings.Join(x.OverriddenBy, ", ") }>
+														@pill("overridden", "warn")
+													</span>
+												}
+											</span>
+										</td>
+									</tr>
+								}
+								for _, f := range src.Files {
+									<tr>
+										<td class="truncate px-5 py-2 font-mono text-ink-3" title={ f.Path }>{ f.Path }</td>
+										<td class="px-5 py-2 text-ink-3" title={ f.Error }>
+											if f.Vault {
+												vault
+											} else {
+												{ f.Error }
+											}
+										</td>
+										<td class="px-5 py-2">
+											<span class="flex justify-end">
+												if f.Vault {
+													@pill("vault file", "muted")
+												} else {
+													@pill("unreadable", "fail")
+												}
+											</span>
+										</td>
+									</tr>
+								}
+							</tbody>
+						</table>
+					</div>
+				}
+			}
+		}
+	}
+}

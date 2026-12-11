@@ -1,0 +1,95 @@
+# Runtime catalog entry. Data, not code.
+#
+# Digest resolved from docker.io/library/ruby:3.4-slim on 2026-07-25.
+apiVersion: krow.dev/v1alpha1
+kind: Runtime
+metadata:
+  name: ruby-3.4
+  displayName: Ruby 3.4
+  language: ruby
+  version: "3.4"
+  icon: "Rb"
+  color: "#cc342d"
+
+spec:
+  image:
+    repository: docker.io/library/ruby
+    tag: 3.4-slim
+    digest: sha256:614edae6a80eb2a7cf1984f03a6d814f523a48355e8f96deb5ddd25faa86353e
+
+  workingDir: /workspace
+  codeMountPath: /krow/code
+  fileExtension: .rb
+
+  command: ["ruby"]
+  argsTemplate: ["{{ .CodePath }}"]
+
+  env:
+    # Unbuffered, so a killed job does not lose its last lines — the same reason
+    # PYTHONUNBUFFERED is set for Python.
+    - name: RUBYOPT
+      value: "-W0"
+    - name: GEM_HOME
+      value: /deps
+    - name: GEM_PATH
+      value: /deps
+
+  example: |
+    date = ENV.fetch("KROW_PARAM_REPORT_DATE", "yesterday")
+    puts "building the report for #{date}"
+
+    %w[extract transform load].each { |step| puts "#{step}: done" }
+
+  parameters:
+    style: env
+    envPrefix: KROW_PARAM_
+
+  dependencies:
+    # `gem install`, not bundler: bundler wants a Gemfile in the working directory,
+    # which would mean krow writing one — inventing a manifest in the user's
+    # repository. The user lists gems; gem installs them.
+    manager: gem
+    image:
+      repository: docker.io/library/ruby
+      tag: 3.4-slim
+      digest: sha256:614edae6a80eb2a7cf1984f03a6d814f523a48355e8f96deb5ddd25faa86353e
+    installCommand:
+      - gem
+      - install
+      - --no-document
+      - --install-dir
+      - "{{ .DepsDir }}"
+    targetDir: /deps
+    cacheDir: /cache/gem
+    # No injectEnv: spec.env above already sets GEM_HOME and GEM_PATH to this targetDir,
+    # unconditionally rather than only when gems are declared. See the same note in
+    # go-1.26.yaml — repeating a name here puts two entries under one key on the main
+    # container, and Kubernetes merges env by name, so the apply is refused outright.
+
+  logs:
+    format: plain
+
+  security:
+    runAsUser: 65532
+    runAsGroup: 65532
+    fsGroup: 65532
+    writableDirs:
+      - /tmp
+
+  detection:
+    - kind: file
+      pattern: Gemfile
+      reason: Gemfile found — note that krow installs with gem, not bundler
+      weight: 60
+    - kind: file
+      pattern: .ruby-version
+      reason: .ruby-version found at the repository root
+      weight: 90
+    - kind: shebang
+      pattern: '^#!.*\bruby\b'
+      reason: the first line is a ruby shebang
+      weight: 80
+    - kind: extension
+      pattern: .rb
+      reason: the snippet filename ends in .rb
+      weight: 60
