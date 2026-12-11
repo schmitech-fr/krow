@@ -50,8 +50,15 @@ type PipelineView struct {
 	// markers. Archived runs only: a stage's line range is only final once the output is. A single stage
 	// is drawn as its task list alone, a row of one tile saying nothing.
 	Stages []PipelineStage
+	// Hosts are what the task hint's hostPattern names — Ansible's hosts — each across every task, for a
+	// run that reached at least two: one host's view of a fleet run is the question "what happened on
+	// node-3", and with one host it is the whole output again.
+	Hosts []PipelineTile
 	// TasksCut is set when the output had more than model.MaxTasks tasks.
 	TasksCut bool
+	// Focus is the key of the tile the page opens with: where a run that did not succeed stopped. Empty
+	// for a run that succeeded or is in progress — those open on the whole output.
+	Focus string
 	// PollURL is set while the run is in progress: the tiles fetch themselves again.
 	PollURL string
 }
@@ -468,7 +475,101 @@ func (s *Server) archivedPipeline(r *http.Request, e archive.Execution) Pipeline
 		p.Steps = append(p.Steps, t)
 	}
 	p.Stages = stageTiles(stages, stepLogURL(e.ID, emit.ContainerMain))
+	p.Hosts = hostTiles(stages, stepLogURL(e.ID, emit.ContainerMain))
+	if e.Phase != archive.PhaseSucceeded {
+		p.Focus = failureFocus(p)
+	}
 	return p
+}
+
+// failureFocus is the deepest tile that says where a run stopped: the last task a host failed in — the
+// one that ended the play, where an earlier failure may have been ignored or rescued — else a stage
+// that failed (a script's last ::group::), else a step that failed and has something to show. Nothing
+// when no tile failed: a run killed from outside, whose answer is in the phase, not in a tile.
+//
+// Read from the tiles, so whatever cut the main step — a runtime's task hint, ::group:: markers or
+// nothing — and whatever ran it, a definition's pod or an observed runner's, gets the same answer.
+func failureFocus(p PipelineView) string {
+	failed := func(state string) bool {
+		return state == tileFailed || state == model.TaskUnreachable
+	}
+	for i := len(p.Stages) - 1; i >= 0; i-- {
+		for j := len(p.Stages[i].Tasks) - 1; j >= 0; j-- {
+			if failed(p.Stages[i].Tasks[j].State) {
+				return p.Stages[i].Tasks[j].Key
+			}
+		}
+	}
+	for i := len(p.Stages) - 1; i >= 0; i-- {
+		if failed(p.Stages[i].State) {
+			return p.Stages[i].Key
+		}
+	}
+	for _, t := range p.Steps {
+		if failed(t.State) && (t.Filter != "" || t.LogURL != "") {
+			return t.Key
+		}
+	}
+	return ""
+}
+
+// hostPart is one host across the run: its worst outcome and how many tasks ended in each.
+type hostPart struct {
+	name   string
+	worst  int
+	counts map[string]int
+}
+
+// hostTiles is every host the stages' tasks name, in the order they first appear — the inventory's,
+// as the runtime walks it — with its worst outcome and a badge per failed, unreachable or changed
+// count. Fewer than two hosts is no row.
+func hostTiles(stages []stagePart, logURL string) []PipelineTile {
+	var hosts []hostPart
+	at := map[string]int{}
+	for _, sp := range stages {
+		for _, tp := range sp.tasks {
+			for _, h := range tp.Hosts {
+				i, ok := at[h.Host]
+				if !ok {
+					if len(hosts) >= model.MaxTaskHosts {
+						continue
+					}
+					i = len(hosts)
+					at[h.Host] = i
+					hosts = append(hosts, hostPart{name: h.Host, worst: -1, counts: map[string]int{}})
+				}
+				hosts[i].counts[h.Status]++
+				hosts[i].worst = max(hosts[i].worst, slices.Index(model.TaskStatuses, h.Status))
+			}
+		}
+	}
+	if len(hosts) < 2 {
+		return nil
+	}
+	out := make([]PipelineTile, 0, len(hosts))
+	for _, h := range hosts {
+		t := PipelineTile{
+			Key: "host:" + h.name, Label: h.name, State: model.TaskSkipped,
+			LogURL: logURL + "?host=" + url.QueryEscape(h.name),
+		}
+		if h.worst >= 0 {
+			t.State = model.TaskStatuses[h.worst]
+		}
+		var detail []string
+		for _, st := range []string{model.TaskFailed, model.TaskUnreachable, model.TaskChanged, model.TaskOK, model.TaskSkipped} {
+			n := h.counts[st]
+			if n == 0 {
+				continue
+			}
+			detail = append(detail, strconv.Itoa(n)+" "+st)
+			if st == model.TaskFailed || st == model.TaskUnreachable || st == model.TaskChanged {
+				t.Badges = append(t.Badges, TileBadge{Label: strconv.Itoa(n), Tone: taskTone(st)})
+			}
+		}
+		t.Detail = strings.Join(detail, " · ")
+		out = append(out, t)
+	}
+	return out
 }
 
 // stageHeads is the stages' own tiles, for the row.
@@ -499,14 +600,10 @@ func (s *Server) archivedStages(r *http.Request, e archive.Execution, state stri
 		return nil, false, false
 	}
 	defer rc.Close()
-	rt, ok := s.runtimeOf(r, e)
-	if !ok || rt.Spec.Logs.Tasks == nil {
+	parser, ok := s.taskParser(r, e)
+	if !ok {
 		stages, _ = groupStages(rc, state)
 		return stages, false, false
-	}
-	parser, err := model.NewTaskParser(*rt.Spec.Logs.Tasks)
-	if err != nil {
-		return nil, false, false
 	}
 	// Colour codes off first: a runtime with colour forced (ANSIBLE_FORCE_COLOR) starts every host
 	// line with one, and a descriptor's "^ok:" would then match nothing. Only for matching — the line
@@ -519,6 +616,18 @@ func (s *Server) archivedStages(r *http.Request, e archive.Execution, state stri
 		return nil, false, false
 	}
 	return taskStages(tasks, parser.Groups()), cut, true
+}
+
+// taskParser is a fresh parser for the run's runtime, when its descriptor declares a task hint.
+// Nothing about a runtime is special-cased here: Ansible, or any later runtime whose output has a
+// header per unit of work and a line per target — what its hint calls tasks and hosts — is read alike.
+func (s *Server) taskParser(r *http.Request, e archive.Execution) (*model.TaskParser, bool) {
+	rt, ok := s.runtimeOf(r, e)
+	if !ok || rt.Spec.Logs.Tasks == nil {
+		return nil, false
+	}
+	parser, err := model.NewTaskParser(*rt.Spec.Logs.Tasks)
+	return parser, err == nil
 }
 
 // maxLogLine is the longest line kept whole when output is read line by line here. Longer ones are
@@ -635,7 +744,9 @@ func (s *Server) stepLog(w http.ResponseWriter, r *http.Request) {
 
 	var body []byte
 	var clipped bool
-	if q := r.URL.Query(); q.Has("stage") && container == emit.ContainerMain {
+	if q := r.URL.Query(); q.Has("host") && container == emit.ContainerMain {
+		body, clipped, v, err = s.hostLog(r, e, q.Get("host"), v)
+	} else if q.Has("stage") && container == emit.ContainerMain {
 		body, clipped, v, err = s.stageLog(r, e, q.Get("stage"), q.Get("task"), v)
 	} else {
 		var rc io.ReadCloser
@@ -691,6 +802,78 @@ func (s *Server) stageLog(r *http.Request, e archive.Execution, rawStage, rawTas
 	}
 	defer rc.Close()
 	body, clipped, err := linesIn(rc, ranges, maxRenderedLogBytes)
+	return body, clipped, v, err
+}
+
+// hostLog is one host's lines of the main section: in every task that named it, the task's header and
+// the lines from each of its host lines to the next host line — a failure's message runs over several,
+// and with forks the hosts' lines interleave. A task the host never appeared in is left out whole, so a
+// `serial` play's other batches are not in its view. Nothing is stored: the tasks are parsed again, and
+// a host that is not among them is not found.
+func (s *Server) hostLog(r *http.Request, e archive.Execution, host string, v StepLogView) ([]byte, bool, StepLogView, error) {
+	notFound := fmt.Errorf("host %q of execution %s: %w", host, e.ID, port.ErrNotFound)
+	stages, _, _ := s.archivedStages(r, e, mainState(e.Steps))
+	parser, ok := s.taskParser(r, e)
+	if !ok {
+		return nil, false, v, notFound
+	}
+	// Every task's ranges, not only the host's tasks': the tasks are merged across batches, and a
+	// batch the host was not in is dropped by the header rule below anyway.
+	var ranges []lineRange
+	tasks := 0
+	for _, sp := range stages {
+		for _, tp := range sp.tasks {
+			if slices.ContainsFunc(tp.Hosts, func(h model.TaskHost) bool { return h.Host == host }) {
+				tasks++
+			}
+			ranges = append(ranges, tp.ranges...)
+		}
+	}
+	if tasks == 0 {
+		return nil, false, v, notFound
+	}
+	slices.SortFunc(ranges, func(a, b lineRange) int { return a.from - b.from })
+	v.Label, v.Detail = host, strconv.Itoa(tasks)+" "+plural(tasks, "task", "tasks")
+
+	rc, err := s.Logs.Open(r.Context(), e.ID, emit.ContainerMain)
+	if err != nil {
+		return nil, false, v, err
+	}
+	defer rc.Close()
+	var body, header []byte
+	var clipped bool
+	n, ri, current := 0, 0, ""
+	err = eachLine(rc, func(line []byte) {
+		defer func() { n++ }()
+		for ri < len(ranges) && n >= ranges[ri].to {
+			ri++
+		}
+		if ri == len(ranges) || n < ranges[ri].from {
+			return
+		}
+		if n == ranges[ri].from {
+			// A task's header: held until the host turns up in it.
+			header, current = append(header[:0], line...), ""
+			return
+		}
+		if h, ok := parser.HostOf(stripANSI(line)); ok {
+			current = h
+		}
+		if current != host {
+			return
+		}
+		if header != nil {
+			body = append(append(body, header...), '\n')
+			header = nil
+		}
+		body = append(append(body, line...), '\n')
+		if len(body) > 2*maxRenderedLogBytes {
+			body, clipped = append(body[:0:0], body[len(body)-maxRenderedLogBytes:]...), true
+		}
+	})
+	if len(body) > maxRenderedLogBytes {
+		body, clipped = body[len(body)-maxRenderedLogBytes:], true
+	}
 	return body, clipped, v, err
 }
 

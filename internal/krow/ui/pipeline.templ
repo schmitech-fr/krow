@@ -56,7 +56,12 @@ templ nextPipelineTiles(p PipelineView) {
 			@pipelineGrid(p)
 		</div>
 	} else {
-		<div id="pipeline-tiles">
+		<div
+			id="pipeline-tiles"
+			if p.Focus != "" {
+				data-focus={ p.Focus }
+			}
+		>
 			@pipelineGrid(p)
 		</div>
 	}
@@ -94,6 +99,20 @@ templ pipelineGrid(p PipelineView) {
 				}
 			</div>
 		}
+	}
+	if len(p.Hosts) > 0 {
+		<div data-hosts class={ "mt-2 flex items-start gap-2 border-t border-line pt-2", templ.KV("ml-8", len(p.Stages) > 1) }>
+			<span class="mt-1.5 text-ink-3" title={ strconv.Itoa(len(p.Hosts)) + " hosts" }>
+				@icon("server", "size-4")
+			</span>
+			<ol class="grid min-w-0 flex-1 grid-cols-[repeat(auto-fill,minmax(11rem,1fr))] gap-1 p-0.5">
+				for _, t := range p.Hosts {
+					<li class="min-w-0">
+						@pipelineTile(t, true)
+					</li>
+				}
+			</ol>
+		</div>
 	}
 	if p.TasksCut {
 		<div class="mt-1 px-2 text-[12px] text-ink-3" title="Download the section for the rest">…</div>

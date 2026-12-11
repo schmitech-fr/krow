@@ -14,6 +14,9 @@ paragraph and the code disagree, the code wins.
 > a playbook's plays, `serial` batches merged, or a script's `::group::` sections — and the tasks of the one
 > opened as a list (`ui/pipeline.go`), from the pod's container statuses archived in `execution_step` and
 > from the descriptor's `spec.logs.tasks`. A tile filters the output below rather than opening a copy of it.
+> A failed run opens on the tile where it stopped, and a row of hosts shows one host's lines across every task
+> (2026-11-25) — both read from the tiles and the hint, so a later runtime's descriptor (Terraform) and an
+> observed runner's pod get them with no code of their own.
 > Proposed, not built, and kept for the Cairn cluster once ARC runs there: GitHub Actions runs read-only in the same view —
 > runs, jobs, steps and logs through the REST API with a fine-grained token (Actions: read, Metadata: read),
 > beside the ARC runners krow already archives. That is the product's first outbound request to a forge, so

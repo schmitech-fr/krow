@@ -65,6 +65,15 @@ there with a `runner` tag.
 tiles, so reaching the end of a long log meant scrolling the page, then the box. It is now at most a
 screen high, and selecting a tile brings what it shows to the top.
 
+**A failed run opens on where it stopped, and a host has a view of its own.** A run that did not succeed
+opens with the tile that failed selected — the last task a host failed in, a script's last `::group::`, or
+the container that failed — its lines in place of the whole output, its play's tasks open. Under the
+stages, a row of hosts, each with its worst outcome and its failed or changed counts: clicking one shows
+that host's lines across every task, a multi-line failure whole and the other hosts' lines dropped. Both
+come from the descriptor's task hint and the pod, never from a runtime's name: an observed runner's run
+opens on its failing container, and a later runtime's hint gets the host row for whatever it calls a host.
+
+
 ## 0.5.1 — 2026-11-25
 
 Upgrade: nothing to do. No migration, no CRD change, and the chart grants nothing new. The Ansible
