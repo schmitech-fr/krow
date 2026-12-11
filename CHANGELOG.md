@@ -3,15 +3,35 @@
 Notable changes, newest first. Generated from Conventional Commits; entries are grouped by
 what they mean to someone running this rather than by which package moved.
 
-## Unreleased
+## 0.7.0 — 2026-12-11
 
-Upgrade: **a template's cache claim must now carry its organisation's label.** Before applying or
-launching a template that names a *Cache PVC*, krow reads the claim's metadata and refuses unless it
-exists and carries `krow.dev/organisation=<the template's organisation id>`; the save shows the refusal on
-the field, with the exact `kubectl label pvc … krow.dev/organisation=<id>` to run. Label each claim in
-use once, or set `cache.organisations[].organisation` in the chart, which now stamps the label. A
-CronJob already in the cluster is not touched and keeps running until the template is applied again.
-No new RBAC: the `get` on persistentvolumeclaims the Role always granted is its first use.
+The first release from the public repository. Two changes need an operator before the upgrade.
+
+### Upgrading
+
+1. **Cache claims need their organisation's label** (#166). Before applying or launching a template
+   that names a *Cache PVC*, krow reads the claim and refuses unless it carries
+   `krow.dev/organisation=<the template's organisation id>`. Label each claim in use once:
+
+   ```sh
+   kubectl -n <jobs namespace> label pvc <claim> krow.dev/organisation=<organisation id>
+   ```
+
+   or let the chart stamp it with `cache.organisations[].organisation`. A template in no organisation
+   can mount no claim. Nothing to do if no template names a cache claim.
+2. **Jobs run only under allowed ServiceAccounts** (#165). `krow-job-default` is always allowed; any
+   other account a template runs as must be listed in `jobs.serviceAccounts` (flag
+   `--job-service-accounts`), and the repository sync's account is always refused. Nothing to do if every
+   template runs as the default account.
+3. **The image moved** to `ghcr.io/schmitech-fr/krow`, public. A values file that sets
+   `image.repository` to the former name must drop it or point here.
+
+In both 1 and 2, a CronJob already in the cluster keeps running unchanged: the check runs when a template
+is saved, applied or launched, never on a schedule. No migration, no CRD change, no new RBAC.
+
+**A job runs only under a ServiceAccount the operator allowed** (audit SEC-56). The account a template
+names is the identity its pod gets, so any account in the jobs namespace was reachable from a form. The
+save now refuses an account outside the list, on the field, in one line naming the setting.
 
 **A cache claim belongs to one organisation** (audit SEC-43). The claim is mounted read-write and every
 organisation's pods share the jobs namespace, so a name alone let an author mount another team's cache
@@ -34,6 +54,14 @@ repository carries. The README shows the screens.
 **CI.** The manual smoke test of the self-hosted runners is gone: a self-hosted runner has no place on a
 public repository. gitleaks reads `.gitleaks.toml`, which allows the one documented example it mistook
 for a key.
+
+**A failed run opens on where it stopped, and a host has a view of its own.** A run that did not succeed
+opens with the tile that failed selected — the last task a host failed in, a script's last `::group::`, or
+the container that failed — its lines in place of the whole output, its play's tasks open. Under the
+stages, a row of hosts, each with its worst outcome and its failed or changed counts: clicking one shows
+that host's lines across every task, a multi-line failure whole and the other hosts' lines dropped. Both
+come from the descriptor's task hint and the pod, never from a runtime's name: an observed runner's run
+opens on its failing container, and a later runtime's hint gets the host row for whatever it calls a host.
 
 ## 0.6.0 — 2026-11-26
 
@@ -64,14 +92,6 @@ there with a `runner` tag.
 **A run's output fits the screen.** The log box was up to 70 % of the screen high but started below the
 tiles, so reaching the end of a long log meant scrolling the page, then the box. It is now at most a
 screen high, and selecting a tile brings what it shows to the top.
-
-**A failed run opens on where it stopped, and a host has a view of its own.** A run that did not succeed
-opens with the tile that failed selected — the last task a host failed in, a script's last `::group::`, or
-the container that failed — its lines in place of the whole output, its play's tasks open. Under the
-stages, a row of hosts, each with its worst outcome and its failed or changed counts: clicking one shows
-that host's lines across every task, a multi-line failure whole and the other hosts' lines dropped. Both
-come from the descriptor's task hint and the pod, never from a runtime's name: an observed runner's run
-opens on its failing container, and a later runtime's hint gets the host row for whatever it calls a host.
 
 
 ## 0.5.1 — 2026-11-25
