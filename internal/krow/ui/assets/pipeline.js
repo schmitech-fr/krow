@@ -9,6 +9,10 @@
 // tall, so it then fits whole: without this it started below the tiles and its end was off screen, and
 // reaching it meant scrolling the page first and the box second.
 //
+// A run that did not succeed opens on where it stopped: #pipeline-tiles names that tile in data-focus,
+// and it is selected once, on load — never again after a poll, nor over a person's own choice. A host's
+// tile (data-log, no stage) shows that host's lines across every task.
+//
 // The live page's poll replaces the tiles every few seconds; the selection is kept by key and put back
 // after each swap, without fetching again. Storage can be refused (a private window, blocked site data),
 // and the block then simply opens unfolded.
@@ -89,6 +93,9 @@
     var stage = tile.dataset.stage;
     select(stage && stage !== tile.dataset.key ? tileByKey(stage) : null);
   });
+
+  var tiles = document.getElementById("pipeline-tiles");
+  if (tiles && tiles.dataset.focus) select(tileByKey(tiles.dataset.focus));
 
   document.addEventListener("htmx:afterSwap", function (ev) {
     if (!ev.target) return;

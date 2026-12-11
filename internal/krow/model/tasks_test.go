@@ -146,3 +146,17 @@ func TestABadTaskHintIsRefusedWithTheFieldNamed(t *testing.T) {
 		}
 	}
 }
+
+func TestHostOfReadsTheHostPatternAlone(t *testing.T) {
+	p, err := NewTaskParser(ansibleTasks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h, ok := p.HostOf("fatal: [node-2]: UNREACHABLE! => {}"); !ok || h != "node-2" {
+		t.Errorf("HostOf = %q, %v; want node-2", h, ok)
+	}
+	// Outside any task, and before any line was fed: stateless.
+	if _, ok := p.HostOf("TASK [apt] ****"); ok {
+		t.Error("a task header was read as a host line")
+	}
+}

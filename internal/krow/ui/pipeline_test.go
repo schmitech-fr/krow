@@ -5,11 +5,14 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"krow/internal/archive"
+	"krow/internal/krow/catalog"
 	"krow/internal/krow/model"
 	"krow/internal/krow/port"
 )
@@ -359,5 +362,143 @@ func TestRenderLogFoldsGroupsAndEscapesEverything(t *testing.T) {
 	// Two groups opened, both closed — the second one by the end of the output.
 	if strings.Count(out, "<details") != 2 || strings.Count(out, "</details>") != 2 {
 		t.Errorf("unbalanced groups:\n%s", out)
+	}
+}
+
+// A failed run opens on where it stopped, whatever cut the main step: the last task a host failed in
+// for a playbook, the last ::group:: for a script, the failing container for a pod with neither — an
+// observed runner's, which has no definition and so no task hint. A run that succeeded opens on all of it.
+func TestAFailedRunOpensOnWhereItStopped(t *testing.T) {
+	play := sectionLogs{
+		order:  []string{"git-clone", "main"},
+		bodies: map[string]string{"git-clone": "Cloning\n", "main": pipelinePlay},
+	}
+	// apt, in the Nodes play: node-2 was unreachable there, after bastion's earlier tasks went fine.
+	if page := get(pipelineHandler(t, "ansible-2.21", playbookRun(), play), "/executions/krow-converge-1").Body.String(); !strings.Contains(page, `data-focus="stage:1:0"`) {
+		t.Error("a failed playbook did not open on the task that failed")
+	}
+
+	script := sectionLogs{order: []string{"git-clone", "main"}, bodies: map[string]string{
+		"git-clone": "Cloning\n", "main": "::group::Extract\nrows=10\n::endgroup::\n::group::Load\nboom\n",
+	}}
+	if page := get(pipelineHandler(t, "python-3.12", playbookRun(), script), "/executions/krow-converge-1").Body.String(); !strings.Contains(page, `data-focus="stage:1"`) {
+		t.Error("a failed script did not open on its last group")
+	}
+
+	ok := playbookRun()
+	ok.Phase, ok.FailedContainer = archive.PhaseSucceeded, ""
+	ok.Steps[1].State = archive.StepSucceeded
+	if page := get(pipelineHandler(t, "python-3.12", ok, script), "/executions/krow-converge-1").Body.String(); strings.Contains(page, "data-focus") {
+		t.Error("a run that succeeded opened on a tile")
+	}
+
+	// An ARC runner's pod, as the watcher archives it: no definition, containers krow did not name.
+	zero, one := int32(0), int32(1)
+	runner := archive.Execution{
+		ID: "e1", JobName: "krow-converge-1", PodName: "arc-runner-x7k2p", Namespace: testNamespace,
+		CreatedAt: time.Now(), Phase: archive.PhaseFailed, ExitCode: &one, FailedContainer: "runner",
+		LogState: archive.LogStateStored,
+		Steps: []archive.Step{
+			{Container: "init-dind-externals", IsInit: true, State: archive.StepSucceeded, ExitCode: &zero},
+			{Container: "runner", State: archive.StepFailed, ExitCode: &one},
+		},
+	}
+	s, _, _ := pipelineServer(t, "python-3.12", runner, sectionLogs{
+		order:  []string{"init-dind-externals", "runner"},
+		bodies: map[string]string{"init-dind-externals": "copied\n", "runner": "Running job: build\n##[group]Run make\n##[endgroup]\n"},
+	})
+	runner.SourceKind, runner.SourceKey, runner.SourceName = archive.SourceKindObserved, "", ""
+	s.Arc = pipelineArchive{oneRunArchive{run: runner}}
+	page := get(s.Guard(s.Routes()), "/executions/krow-converge-1").Body.String()
+	if !strings.Contains(page, `data-focus="step:runner"`) || !strings.Contains(page, `data-filter="runner"`) {
+		t.Error("an observed runner's failed run did not open on its failing container")
+	}
+	if strings.Contains(page, "data-hosts") || strings.Contains(page, "?stage=") {
+		t.Error("an observed runner's run grew stages or hosts it has no hint for")
+	}
+}
+
+func pipelineHandler(t *testing.T, runtime string, run archive.Execution, logs sectionLogs) http.Handler {
+	t.Helper()
+	_, h, _ := pipelineServer(t, runtime, run, logs)
+	return h
+}
+
+// One host's view: in every task that named it, the header and its own lines — a multi-line failure
+// whole, another host's lines between them dropped — and nothing of a batch it was not in.
+func TestAHostsTileShowsItsLinesAcrossEveryTask(t *testing.T) {
+	h := pipelineHandler(t, "ansible-2.21", playbookRun(), sectionLogs{
+		order:  []string{"git-clone", "main"},
+		bodies: map[string]string{"git-clone": "Cloning\n", "main": pipelinePlay},
+	})
+	page := get(h, "/executions/krow-converge-1").Body.String()
+	for _, want := range []string{"data-hosts", ">bastion<", ">node-1<", ">node-2<", `/executions/e1/steps/main?host=node-2"`} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the run page lacks %q", want)
+		}
+	}
+
+	panel := get(h, "/executions/e1/steps/main?host=node-1").Body.String()
+	for _, want := range []string{"TASK [apt]", "node-1", "TASK [reboot]", "skipping: [node-1]", ">2 tasks<"} {
+		if !strings.Contains(panel, want) {
+			t.Errorf("node-1's lines lack %q:\n%s", want, panel)
+		}
+	}
+	for _, not := range []string{"node-2", "bastion", "PLAY", "Gathering Facts"} {
+		if strings.Contains(panel, not) {
+			t.Errorf("node-1's lines hold %q:\n%s", not, panel)
+		}
+	}
+	panel = get(h, "/executions/e1/steps/main?host=node-2").Body.String()
+	if !strings.Contains(panel, "UNREACHABLE") || strings.Contains(panel, "<script>") {
+		t.Errorf("node-2's failure is missing or reached the page as markup:\n%s", panel)
+	}
+	for _, q := range []string{"host=nobody", "host="} {
+		if w := get(h, "/executions/e1/steps/main?"+q); w.Code != http.StatusNotFound {
+			t.Errorf("%s answered %d, want 404", q, w.Code)
+		}
+	}
+}
+
+// Nothing in the pipeline knows Ansible: a runtime whose descriptor calls its units of work and their
+// targets something else entirely — a Terraform-shaped apply, one unit per module, one line per resource
+// — is cut, opened on its failure and viewed per target by the same code.
+func TestAnyRuntimesTaskHintGetsTheSameView(t *testing.T) {
+	src, err := os.ReadFile(filepath.Join("..", "..", "..", "catalog", "python-3.12.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	desc := strings.Replace(string(src), "name: python-3.12", "name: apply-test", 1)
+	desc = strings.Replace(desc, "  logs:\n", `  logs:
+    tasks:
+      startPattern: '^== module\.(?P<name>\S+) =='
+      hostPattern: '^(?P<host>[a-z_]+\.[a-z_]+): (?P<status>Unchanged|Modified|Created|Error)'
+      statuses: {Unchanged: ok, Modified: changed, Created: changed, Error: failed}
+`, 1)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "apply-test.yaml"), []byte(desc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	loader := catalog.NewLoader(dir)
+	if _, err := loader.Reload(); err != nil {
+		t.Fatalf("load the test descriptor: %v", err)
+	}
+	s, _, _ := pipelineServer(t, "apply-test", playbookRun(), sectionLogs{
+		order: []string{"git-clone", "main"},
+		bodies: map[string]string{"git-clone": "Cloning\n", "main": "== module.network ==\n" +
+			"aws_vpc.main: Unchanged\naws_subnet.a: Modified\n== module.compute ==\n" +
+			"aws_instance.web: Error\n  creating instance: quota exceeded\naws_subnet.a: Unchanged\n"},
+	})
+	s.Catalog = loader
+	h := s.Guard(s.Routes())
+	page := get(h, "/executions/krow-converge-1").Body.String()
+	for _, want := range []string{">network<", ">compute<", `data-focus="stage:0:1"`, ">aws_instance.web<", "data-hosts"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the run page lacks %q", want)
+		}
+	}
+	panel := get(h, "/executions/e1/steps/main?host=aws_instance.web").Body.String()
+	if !strings.Contains(panel, "quota exceeded") || strings.Contains(panel, "aws_subnet") {
+		t.Errorf("the resource's lines are not exactly its own:\n%s", panel)
 	}
 }

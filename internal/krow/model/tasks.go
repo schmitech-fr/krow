@@ -165,6 +165,17 @@ func NewTaskParser(h TaskHint) (*TaskParser, error) {
 	return p, nil
 }
 
+// HostOf says which host a line reports on, by the hint's hostPattern alone: what the pipeline's view
+// of one host keys on, the lines up to the next host line being that host's (a failure's message runs
+// over several). Stateless, so a line outside any task reads the same as one inside.
+func (p *TaskParser) HostOf(text string) (string, bool) {
+	m := p.host.FindStringSubmatch(text)
+	if m == nil {
+		return "", false
+	}
+	return m[p.hostG], true
+}
+
 // Feed offers the next line, without its newline.
 func (p *TaskParser) Feed(text string) {
 	defer func() { p.line++ }()
