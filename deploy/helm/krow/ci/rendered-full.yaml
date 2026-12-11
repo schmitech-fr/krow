@@ -28,9 +28,9 @@ metadata:
   labels:
     app.kubernetes.io/name: krow
     app.kubernetes.io/instance: krow
-    app.kubernetes.io/version: "v0.6.0"
+    app.kubernetes.io/version: "v0.7.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: krow-0.6.0
+    helm.sh/chart: krow-0.7.0
     app.kubernetes.io/component: arc
     # `baseline` by default and settable, which is a large part of why this namespace exists
     # separately — see the note on the value. enforce/audit/warn are set together so the
@@ -64,9 +64,9 @@ metadata:
   labels:
     app.kubernetes.io/name: krow
     app.kubernetes.io/instance: krow
-    app.kubernetes.io/version: "v0.6.0"
+    app.kubernetes.io/version: "v0.7.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: krow-0.6.0
+    helm.sh/chart: krow-0.7.0
     pod-security.kubernetes.io/enforce: restricted
     pod-security.kubernetes.io/enforce-version: latest
     pod-security.kubernetes.io/audit: restricted
@@ -100,9 +100,9 @@ metadata:
   labels:
     app.kubernetes.io/name: krow
     app.kubernetes.io/instance: krow
-    app.kubernetes.io/version: "v0.6.0"
+    app.kubernetes.io/version: "v0.7.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: krow-0.6.0
+    helm.sh/chart: krow-0.7.0
     app.kubernetes.io/component: arc
 spec:
   # Every pod in the namespace. There is nothing here but ARC's runners, and a selector would mean
@@ -178,9 +178,9 @@ metadata:
   labels:
     app.kubernetes.io/name: krow
     app.kubernetes.io/instance: krow
-    app.kubernetes.io/version: "v0.6.0"
+    app.kubernetes.io/version: "v0.7.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: krow-0.6.0
+    helm.sh/chart: krow-0.7.0
 spec:
   podSelector:
     matchLabels:
@@ -314,9 +314,9 @@ metadata:
   labels:
     app.kubernetes.io/name: krow
     app.kubernetes.io/instance: krow
-    app.kubernetes.io/version: "v0.6.0"
+    app.kubernetes.io/version: "v0.7.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: krow-0.6.0
+    helm.sh/chart: krow-0.7.0
     app.kubernetes.io/component: arc
 spec:
   hard:
@@ -346,9 +346,9 @@ metadata:
   labels:
     app.kubernetes.io/name: krow
     app.kubernetes.io/instance: krow
-    app.kubernetes.io/version: "v0.6.0"
+    app.kubernetes.io/version: "v0.7.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: krow-0.6.0
+    helm.sh/chart: krow-0.7.0
     app.kubernetes.io/component: backup
 # Not krow's identity. The backup reads a volume and writes a volume; it never
 # talks to the apiserver, so it gets no credential to lose.
@@ -370,9 +370,9 @@ metadata:
   labels:
     app.kubernetes.io/name: krow
     app.kubernetes.io/instance: krow
-    app.kubernetes.io/version: "v0.6.0"
+    app.kubernetes.io/version: "v0.7.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: krow-0.6.0
+    helm.sh/chart: krow-0.7.0
     app.kubernetes.io/component: job
 automountServiceAccountToken: false
 ---
@@ -409,9 +409,9 @@ metadata:
   labels:
     app.kubernetes.io/name: krow
     app.kubernetes.io/instance: krow
-    app.kubernetes.io/version: "v0.6.0"
+    app.kubernetes.io/version: "v0.7.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: krow-0.6.0
+    helm.sh/chart: krow-0.7.0
 ---
 # Source: krow/templates/rbac.yaml
 # The retention pass's identity: no Role, no RoleBinding, no token.
@@ -428,9 +428,9 @@ metadata:
   labels:
     app.kubernetes.io/name: krow
     app.kubernetes.io/instance: krow
-    app.kubernetes.io/version: "v0.6.0"
+    app.kubernetes.io/version: "v0.7.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: krow-0.6.0
+    helm.sh/chart: krow-0.7.0
     app.kubernetes.io/component: retention
 automountServiceAccountToken: false
 ---
@@ -443,9 +443,9 @@ metadata:
   labels:
     app.kubernetes.io/name: krow
     app.kubernetes.io/instance: krow
-    app.kubernetes.io/version: "v0.6.0"
+    app.kubernetes.io/version: "v0.7.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: krow-0.6.0
+    helm.sh/chart: krow-0.7.0
     app.kubernetes.io/component: repo-sync
 ---
 # Source: krow/templates/catalog-configmap.yaml
@@ -467,9 +467,9 @@ metadata:
   labels:
     app.kubernetes.io/name: krow
     app.kubernetes.io/instance: krow
-    app.kubernetes.io/version: "v0.6.0"
+    app.kubernetes.io/version: "v0.7.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: krow-0.6.0
+    helm.sh/chart: krow-0.7.0
     app.kubernetes.io/component: catalog
 data:
   python-3.12.yaml: |
@@ -498,9 +498,9 @@ metadata:
   labels:
     app.kubernetes.io/name: krow
     app.kubernetes.io/instance: krow
-    app.kubernetes.io/version: "v0.6.0"
+    app.kubernetes.io/version: "v0.7.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: krow-0.6.0
+    helm.sh/chart: krow-0.7.0
     app.kubernetes.io/component: cache
     
   
@@ -528,9 +528,9 @@ metadata:
   labels:
     app.kubernetes.io/name: krow
     app.kubernetes.io/instance: krow
-    app.kubernetes.io/version: "v0.6.0"
+    app.kubernetes.io/version: "v0.7.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: krow-0.6.0
+    helm.sh/chart: krow-0.7.0
     app.kubernetes.io/component: cache
     
   
@@ -566,9 +566,9 @@ metadata:
   labels:
     app.kubernetes.io/name: krow
     app.kubernetes.io/instance: krow
-    app.kubernetes.io/version: "v0.6.0"
+    app.kubernetes.io/version: "v0.7.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: krow-0.6.0
+    helm.sh/chart: krow-0.7.0
     app.kubernetes.io/component: krow
   annotations:
     # The archive is the one thing here that cannot be regenerated: it is the
@@ -591,9 +591,9 @@ metadata:
   labels:
     app.kubernetes.io/name: krow
     app.kubernetes.io/instance: krow
-    app.kubernetes.io/version: "v0.6.0"
+    app.kubernetes.io/version: "v0.7.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: krow-0.6.0
+    helm.sh/chart: krow-0.7.0
 rules:
   # The workloads it compiles. No `deletecollection`: removing many objects at
   # once is never something the product needs and is a wide blast radius.
@@ -682,9 +682,9 @@ metadata:
   labels:
     app.kubernetes.io/name: krow
     app.kubernetes.io/instance: krow
-    app.kubernetes.io/version: "v0.6.0"
+    app.kubernetes.io/version: "v0.7.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: krow-0.6.0
+    helm.sh/chart: krow-0.7.0
 rules:
   # A Credential is deliberately absent from this Role. One *is* a Secret krow created, so a CR would
   # have to name that Secret or carry its value, and both are refused by construction — GitOps over
@@ -749,9 +749,9 @@ metadata:
   labels:
     app.kubernetes.io/name: krow
     app.kubernetes.io/instance: krow
-    app.kubernetes.io/version: "v0.6.0"
+    app.kubernetes.io/version: "v0.7.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: krow-0.6.0
+    helm.sh/chart: krow-0.7.0
     app.kubernetes.io/component: arc
 rules:
   - apiGroups: [""]
@@ -770,9 +770,9 @@ metadata:
   labels:
     app.kubernetes.io/name: krow
     app.kubernetes.io/instance: krow
-    app.kubernetes.io/version: "v0.6.0"
+    app.kubernetes.io/version: "v0.7.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: krow-0.6.0
+    helm.sh/chart: krow-0.7.0
     app.kubernetes.io/component: repo-sync
 rules:
   - apiGroups: [""]
@@ -788,9 +788,9 @@ metadata:
   labels:
     app.kubernetes.io/name: krow
     app.kubernetes.io/instance: krow
-    app.kubernetes.io/version: "v0.6.0"
+    app.kubernetes.io/version: "v0.7.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: krow-0.6.0
+    helm.sh/chart: krow-0.7.0
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
@@ -811,9 +811,9 @@ metadata:
   labels:
     app.kubernetes.io/name: krow
     app.kubernetes.io/instance: krow
-    app.kubernetes.io/version: "v0.6.0"
+    app.kubernetes.io/version: "v0.7.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: krow-0.6.0
+    helm.sh/chart: krow-0.7.0
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
@@ -832,9 +832,9 @@ metadata:
   labels:
     app.kubernetes.io/name: krow
     app.kubernetes.io/instance: krow
-    app.kubernetes.io/version: "v0.6.0"
+    app.kubernetes.io/version: "v0.7.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: krow-0.6.0
+    helm.sh/chart: krow-0.7.0
     app.kubernetes.io/component: arc
 roleRef:
   apiGroup: rbac.authorization.k8s.io
@@ -855,9 +855,9 @@ metadata:
   labels:
     app.kubernetes.io/name: krow
     app.kubernetes.io/instance: krow
-    app.kubernetes.io/version: "v0.6.0"
+    app.kubernetes.io/version: "v0.7.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: krow-0.6.0
+    helm.sh/chart: krow-0.7.0
     app.kubernetes.io/component: repo-sync
 roleRef:
   apiGroup: rbac.authorization.k8s.io
@@ -876,9 +876,9 @@ metadata:
   labels:
     app.kubernetes.io/name: krow
     app.kubernetes.io/instance: krow
-    app.kubernetes.io/version: "v0.6.0"
+    app.kubernetes.io/version: "v0.7.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: krow-0.6.0
+    helm.sh/chart: krow-0.7.0
     app.kubernetes.io/component: krow
 spec:
   type: ClusterIP
@@ -910,9 +910,9 @@ metadata:
   labels:
     app.kubernetes.io/name: krow
     app.kubernetes.io/instance: krow
-    app.kubernetes.io/version: "v0.6.0"
+    app.kubernetes.io/version: "v0.7.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: krow-0.6.0
+    helm.sh/chart: krow-0.7.0
     app.kubernetes.io/component: krow
 spec:
   replicas: 1
@@ -1118,9 +1118,9 @@ metadata:
   labels:
     app.kubernetes.io/name: krow
     app.kubernetes.io/instance: krow
-    app.kubernetes.io/version: "v0.6.0"
+    app.kubernetes.io/version: "v0.7.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: krow-0.6.0
+    helm.sh/chart: krow-0.7.0
     app.kubernetes.io/component: backup
 spec:
   schedule: "0 1 * * *"
@@ -1249,9 +1249,9 @@ metadata:
   labels:
     app.kubernetes.io/name: krow
     app.kubernetes.io/instance: krow
-    app.kubernetes.io/version: "v0.6.0"
+    app.kubernetes.io/version: "v0.7.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: krow-0.6.0
+    helm.sh/chart: krow-0.7.0
     app.kubernetes.io/component: retention
 spec:
   schedule: "17 3 * * *"
@@ -1376,9 +1376,9 @@ metadata:
   labels:
     app.kubernetes.io/name: krow
     app.kubernetes.io/instance: krow
-    app.kubernetes.io/version: "v0.6.0"
+    app.kubernetes.io/version: "v0.7.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: krow-0.6.0
+    helm.sh/chart: krow-0.7.0
   annotations:
     traefik.ingress.kubernetes.io/router.middlewares: infra-forward-auth@kubernetescrd
 spec:

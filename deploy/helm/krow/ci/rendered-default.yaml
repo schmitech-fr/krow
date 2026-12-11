@@ -16,9 +16,9 @@ metadata:
   labels:
     app.kubernetes.io/name: krow
     app.kubernetes.io/instance: krow
-    app.kubernetes.io/version: "v0.6.0"
+    app.kubernetes.io/version: "v0.7.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: krow-0.6.0
+    helm.sh/chart: krow-0.7.0
     pod-security.kubernetes.io/enforce: restricted
     pod-security.kubernetes.io/enforce-version: latest
     pod-security.kubernetes.io/audit: restricted
@@ -65,9 +65,9 @@ metadata:
   labels:
     app.kubernetes.io/name: krow
     app.kubernetes.io/instance: krow
-    app.kubernetes.io/version: "v0.6.0"
+    app.kubernetes.io/version: "v0.7.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: krow-0.6.0
+    helm.sh/chart: krow-0.7.0
 spec:
   podSelector:
     matchLabels:
@@ -198,9 +198,9 @@ metadata:
   labels:
     app.kubernetes.io/name: krow
     app.kubernetes.io/instance: krow
-    app.kubernetes.io/version: "v0.6.0"
+    app.kubernetes.io/version: "v0.7.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: krow-0.6.0
+    helm.sh/chart: krow-0.7.0
     app.kubernetes.io/component: job
 automountServiceAccountToken: false
 ---
@@ -237,9 +237,9 @@ metadata:
   labels:
     app.kubernetes.io/name: krow
     app.kubernetes.io/instance: krow
-    app.kubernetes.io/version: "v0.6.0"
+    app.kubernetes.io/version: "v0.7.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: krow-0.6.0
+    helm.sh/chart: krow-0.7.0
 ---
 # Source: krow/templates/rbac.yaml
 # The retention pass's identity: no Role, no RoleBinding, no token.
@@ -256,9 +256,9 @@ metadata:
   labels:
     app.kubernetes.io/name: krow
     app.kubernetes.io/instance: krow
-    app.kubernetes.io/version: "v0.6.0"
+    app.kubernetes.io/version: "v0.7.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: krow-0.6.0
+    helm.sh/chart: krow-0.7.0
     app.kubernetes.io/component: retention
 automountServiceAccountToken: false
 ---
@@ -271,9 +271,9 @@ metadata:
   labels:
     app.kubernetes.io/name: krow
     app.kubernetes.io/instance: krow
-    app.kubernetes.io/version: "v0.6.0"
+    app.kubernetes.io/version: "v0.7.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: krow-0.6.0
+    helm.sh/chart: krow-0.7.0
     app.kubernetes.io/component: repo-sync
 ---
 # Source: krow/templates/pvc.yaml
@@ -294,9 +294,9 @@ metadata:
   labels:
     app.kubernetes.io/name: krow
     app.kubernetes.io/instance: krow
-    app.kubernetes.io/version: "v0.6.0"
+    app.kubernetes.io/version: "v0.7.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: krow-0.6.0
+    helm.sh/chart: krow-0.7.0
     app.kubernetes.io/component: krow
   annotations:
     # The archive is the one thing here that cannot be regenerated: it is the
@@ -318,9 +318,9 @@ metadata:
   labels:
     app.kubernetes.io/name: krow
     app.kubernetes.io/instance: krow
-    app.kubernetes.io/version: "v0.6.0"
+    app.kubernetes.io/version: "v0.7.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: krow-0.6.0
+    helm.sh/chart: krow-0.7.0
 rules:
   # The workloads it compiles. No `deletecollection`: removing many objects at
   # once is never something the product needs and is a wide blast radius.
@@ -392,9 +392,9 @@ metadata:
   labels:
     app.kubernetes.io/name: krow
     app.kubernetes.io/instance: krow
-    app.kubernetes.io/version: "v0.6.0"
+    app.kubernetes.io/version: "v0.7.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: krow-0.6.0
+    helm.sh/chart: krow-0.7.0
     app.kubernetes.io/component: repo-sync
 rules:
   - apiGroups: [""]
@@ -410,9 +410,9 @@ metadata:
   labels:
     app.kubernetes.io/name: krow
     app.kubernetes.io/instance: krow
-    app.kubernetes.io/version: "v0.6.0"
+    app.kubernetes.io/version: "v0.7.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: krow-0.6.0
+    helm.sh/chart: krow-0.7.0
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
@@ -433,9 +433,9 @@ metadata:
   labels:
     app.kubernetes.io/name: krow
     app.kubernetes.io/instance: krow
-    app.kubernetes.io/version: "v0.6.0"
+    app.kubernetes.io/version: "v0.7.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: krow-0.6.0
+    helm.sh/chart: krow-0.7.0
     app.kubernetes.io/component: repo-sync
 roleRef:
   apiGroup: rbac.authorization.k8s.io
@@ -454,9 +454,9 @@ metadata:
   labels:
     app.kubernetes.io/name: krow
     app.kubernetes.io/instance: krow
-    app.kubernetes.io/version: "v0.6.0"
+    app.kubernetes.io/version: "v0.7.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: krow-0.6.0
+    helm.sh/chart: krow-0.7.0
     app.kubernetes.io/component: krow
 spec:
   type: ClusterIP
@@ -488,9 +488,9 @@ metadata:
   labels:
     app.kubernetes.io/name: krow
     app.kubernetes.io/instance: krow
-    app.kubernetes.io/version: "v0.6.0"
+    app.kubernetes.io/version: "v0.7.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: krow-0.6.0
+    helm.sh/chart: krow-0.7.0
     app.kubernetes.io/component: krow
 spec:
   replicas: 1
@@ -525,7 +525,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: krow
-          image: ghcr.io/schmitech-fr/krow:v0.6.0
+          image: ghcr.io/schmitech-fr/krow:v0.7.0
           imagePullPolicy: IfNotPresent
           args:
             - -addr=:8080
@@ -533,7 +533,7 @@ spec:
             - -catalog-dir=/etc/krow/catalog
             - -jobs-namespace=krow-jobs
             - -git-image=docker.io/alpine/git@sha256:2306e2b05ee0ef99f5d25b0779f645b24ae9f91ba187107503592fcdfe78da3a
-            - -repo-sync-image=ghcr.io/schmitech-fr/krow:v0.6.0
+            - -repo-sync-image=ghcr.io/schmitech-fr/krow:v0.7.0
             - -repo-sync-service-account=krow-repo-sync
           ports:
             - name: http
@@ -601,9 +601,9 @@ metadata:
   labels:
     app.kubernetes.io/name: krow
     app.kubernetes.io/instance: krow
-    app.kubernetes.io/version: "v0.6.0"
+    app.kubernetes.io/version: "v0.7.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: krow-0.6.0
+    helm.sh/chart: krow-0.7.0
     app.kubernetes.io/component: retention
 spec:
   schedule: "17 3 * * *"
@@ -666,7 +666,7 @@ spec:
               type: RuntimeDefault
           containers:
             - name: retention
-              image: ghcr.io/schmitech-fr/krow:v0.6.0
+              image: ghcr.io/schmitech-fr/krow:v0.7.0
               imagePullPolicy: IfNotPresent
               args:
                 - -retain

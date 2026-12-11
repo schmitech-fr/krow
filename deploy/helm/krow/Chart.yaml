@@ -2,8 +2,8 @@ apiVersion: v2
 name: krow
 description: krow — compiles intent into Kubernetes manifests and archives what happened (single Go binary + SQLite, no database server, no scheduler, no queue)
 type: application
-version: 0.6.0
-appVersion: "v0.6.0"   # tracks the application image tag (default for image.tag)
+version: 0.7.0
+appVersion: "v0.7.0"   # tracks the application image tag (default for image.tag)
 
 # The licence travels with the chart, because a chart is redistributed on its own: it is attached to
 # the GitHub release and may be pulled from an OCI registry without the repository beside it, and a
