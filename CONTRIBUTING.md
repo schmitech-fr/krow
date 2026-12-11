@@ -39,10 +39,9 @@ It needs go, gcc (for `-race`), docker with compose, kind, kubectl, and **Helm v
 goldens differ under Helm v4, so point `KROW_HELM` at a v3.19 binary's directory. Each step prints
 `ok` or `FAILED`, and the run ends with a summary per job.
 
-**No GitHub Actions run is triggered.** The workflows run only by hand: `ci.yml` on
-*Run workflow*, `docker.yml` on a release tag or by hand. Nothing runs on a
-push or a pull request, Renovate's included. The pull request says which jobs ran locally and pastes
-the summary they printed. A job that could not run, and why, is stated as such.
+`ci.yml` runs on every pull request and every push to main; `docker.yml` on a release tag. A pull
+request merges only with its four CI jobs green. Running `hack/local-ci.py` first is the quicker loop,
+and a job that could not run locally is stated as such in the pull request.
 
 See [DEFINITION_OF_DONE.md](DEFINITION_OF_DONE.md) for what is expected of a change beyond "it
 passes".
@@ -162,8 +161,8 @@ The image lands as `ghcr.io/<owner>/krow` under `1.2.3`, `v1.2.3`, `1.2`, `1` an
 Building locally stays what it always was: `docker compose up` and `docker build` for
 development. A release image is CI's, so what is published is what the repository says.
 
-**While GitHub Actions cannot run** (the account has no Actions budget), the tag triggers nothing
-and the image is built on a workstation instead, from the tagged commit:
+**If GitHub Actions cannot run**, the image can be built on a workstation instead, from the tagged
+commit:
 
 ```sh
 hack/release-local.sh v1.2.3            # same guard, same tags, docker build + trivy; pushes nothing
