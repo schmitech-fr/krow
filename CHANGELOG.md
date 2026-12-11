@@ -3,6 +3,12 @@
 Notable changes, newest first. Generated from Conventional Commits; entries are grouped by
 what they mean to someone running this rather than by which package moved.
 
+## Unreleased
+
+- CI runs on every pull request and every push to main, now that the repository is public; every
+  action is pinned to a commit, and Renovate keeps those pins current. `docker.yml` is read-only by
+  default.
+
 ## 0.7.0 — 2026-12-11
 
 The first release from the public repository. Two changes need an operator before the upgrade.

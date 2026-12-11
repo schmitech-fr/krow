@@ -32,7 +32,7 @@ A change that fails this section is declined regardless of quality. See
 - [ ] `go test ./...` clean, and `go test -race ./...` for anything touching a handler,
       a goroutine or shared state.
 - [ ] **`-race` needs cgo**, so it does not run on a machine without a C compiler —
-      `CGO_ENABLED=1` plus gcc/clang. `hack/local-ci.py` runs it; no GitHub workflow runs on its own.
+      `CGO_ENABLED=1` plus gcc/clang. `hack/local-ci.py` runs it, and so does CI on every pull request.
       Say which you did. "Tests pass" without the race pass is half the claim.
 - [ ] New behaviour has a test that **fails before the change**. A test written after the
       fact that passes either way documents the code rather than the behaviour.

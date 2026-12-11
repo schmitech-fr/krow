@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """Run .github/workflows/ci.yml on this machine, before every pull request.
 
-krow consumes no GitHub Actions minutes: the workflows run only when someone starts one by hand, and
-the check that a change is ready is this script, run locally. It reads ci.yml rather than restating
-it, so the local run and the workflow cannot drift: every `run:` step of the chosen jobs executes in
+The same jobs run on GitHub for every pull request; this is the quicker loop before pushing. It reads
+ci.yml rather than restating it, so the local run and the workflow cannot drift: every `run:` step of the chosen jobs executes in
 order, under the shell Actions uses (`bash -eo pipefail`), from the repository root.
 
 The `uses:` steps are what Actions provides and a workstation already has, so each is replaced by its
