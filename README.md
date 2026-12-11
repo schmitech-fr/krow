@@ -1,5 +1,10 @@
 # krow
 
+[![Licence](https://img.shields.io/github/license/schmitech-fr/krow)](LICENSE)
+[![CI](https://github.com/schmitech-fr/krow/actions/workflows/ci.yml/badge.svg)](https://github.com/schmitech-fr/krow/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/schmitech-fr/krow)](https://github.com/schmitech-fr/krow/releases/latest)
+[![Image](https://img.shields.io/badge/image-ghcr.io%2Fschmitech--fr%2Fkrow-blue?logo=docker)](https://github.com/schmitech-fr/krow/pkgs/container/krow)
+
 A compiler from intent to Kubernetes manifests, paired with an execution archive.
 
 You describe **what to run** — some code, a runtime, parameters, secret references, a
@@ -88,6 +93,17 @@ column, URL and log field. Reading one with the other:
 | Disable / Enable | | `spec.suspend` on the CronJob |
 | Delete | | delete (the screens used to say "Forget") |
 | Survey | parameters and the runtime options marked `promptOnLaunch` |
+
+## Install
+
+```sh
+git clone --depth 1 --branch v0.7.0 https://github.com/schmitech-fr/krow
+helm install krow krow/deploy/helm/krow -n krow --create-namespace
+kubectl -n krow port-forward svc/krow 8080:8080
+```
+
+The chart runs the public image `ghcr.io/schmitech-fr/krow:v0.7.0`. Ingress, accounts and SSO:
+[Deploying it](#deploying-it).
 
 ## The test every feature has to pass
 
@@ -266,176 +282,20 @@ not detect.)
 
 ## State of the repo
 
-Implemented and running: the archive (SQLite + zstd day shards), the definition store, the
-declarative runtime catalog, the library (repositories and credentials), the UI and the
-authoring form, **the manifest emitter**, the apply path, **the archiving watcher**, and demo
-mode with its in-process fake cluster.
+- **Compiler**: a definition becomes a `CronJob` or a `Job`; images digest-pinned, pods non-root,
+  read-only, without a token.
+- **Archive**: every terminated pod becomes a run with its output, in SQLite and zstd day shards,
+  whether krow is running or not when the job does.
+- **Runtimes** from YAML descriptors in `catalog/`, Ansible included end to end: inventories with
+  their host keys, vault password, `--limit`/`--tags`/`--check`, a per-host `PLAY RECAP`.
+- **Library**: repositories, credentials (Secrets krow writes and never reads back), inventories.
+- **Git triggers** from GitHub, GitLab and Bitbucket, signed; krow never calls a forge.
+- **Actions runners**: ARC runs them, krow archives their pods.
+- **Access**: local accounts and OpenID Connect single sign-on, with roles.
+- **GitOps**: `Project` and `Inventory` custom resources, read-only on the screens.
+- **Helm chart**, and a demo mode against an in-process fake cluster.
 
-The loop is closed: a pod terminates, the watcher notices, and the run appears in the history.
-It observes rather than tracks — an occurrence of a CronJob applied months ago by a krow that
-has since restarted is archived exactly like one launched a second ago, because from the
-watcher's side they are indistinguishable. There is no work queue and no attempt counter: a
-failed write is retried by the informer's next resync, and the archive upserts on the pod UID
-so a duplicate delivery is a no-op.
-
-Output is captured too: one section per container, init containers first, compressed into the
-day's shard. What happened to that capture is recorded separately from what happened to the run,
-because they fail independently — a pod collected by the TTL controller before its logs could be
-read is `missing` (nobody can recover it), while a read that broke is `failed` (an operator can).
-Conflating the two would leave the archive unable to say which it was.
-
-Ansible works end to end as of 2026-08-01. An SSH credential and an inventory are picked from the
-library, and krow projects the key, points `ansible-playbook` at it, gives host key checking a
-`known_hosts` to check against and passes the vault password — none of which the author configures,
-because the runtime descriptor declares all of it. `--limit`, `--tags` and `--check` are options on the
-definition, and the ones marked promptable can be changed for a single run from the Run screen
-without touching the definition. After a run, the `PLAY RECAP` is a per-host table above the log —
-and when no recap was printed, the page says so rather than showing a table of zeros.
-
-**Host keys belong to the thing that knows the host, and that is not the credential.** Since
-2026-08-10 an inventory is a registered object holding the host list *and* the `known_hosts` for it,
-and a repository holds the forge's key for the URL it clones from. A credential holds neither — it is
-a key, a username and nothing else.
-
-That reshuffle is the fix for the one failure this product has been bitten by twice. A `known_hosts`
-is looked up by the string ssh **connects** to, so an entry keyed on an inventory alias is read by
-nobody: every fingerprint in the file correct, every host failing. It was unanswerable from inside the
-product, because the file lived in a Secret and krow never reads one back — no screen could say a
-stored file was wrong.
-
-A host key was never secret. Every client is handed one on connect. So it lives in a ConfigMap now,
-and three things follow. **Scan hosts** takes no host list — it reads the object's own targets, so
-nobody types the address twice and it cannot be typed differently the second time. Coverage is
-*computed* rather than recorded, so the screens name the exact machine nothing speaks for instead of
-abstaining when they cannot tell. And krow can show you the file it wrote.
-
-The scan itself connects, takes the key offered and abandons the handshake before authenticating,
-then shows the fingerprints to compare before anything is stored. That last step is not decoration —
-a scan trusts whatever answered the address, exactly as `ssh-keyscan` at a terminal does, and
-comparing the fingerprint against what the host's owner published is the only part that verifies
-anything. What krow adds is that it happens once, visibly, and correctly keyed.
-
-**A git event can run a job, and since 2026-08-06 it can run the commit it carried.** A definition
-declares which forge events and which branches or tags it accepts — GitHub's own hook settings cannot
-filter by branch at all, so "only on main" was previously not expressible anywhere — and optionally that
-it runs the commit the delivery brought rather than its own pinned revision. That last one is off by
-default and the default is the argument: with it on, whoever can push to that repository chooses the code
-the job runs, which is what CI *is* and is the opposite of every other guarantee here, so it is a
-per-definition decision that shows on the page. The commit that ran is recorded on the run; the
-definition's spec hash does not move, because a push is not an edit. See
-[docs/GIT-SETUP.md](docs/GIT-SETUP.md) for the ten-minute setup, and
-[docs/TRIGGERS.md](docs/TRIGGERS.md) for the field-by-field reference and a GitHub Actions workflow
-to copy.
-
-**Three forges, one direction.** GitHub, GitLab and Bitbucket each have their own endpoint —
-`POST /hooks/{github,gitlab,bitbucket}/<job>` — and each proves a delivery in its own way: the first
-and last sign the body and disagree only about the header name, GitLab sends the secret itself. The
-per-definition secret is derived from the engine as well, so reading one plaintext GitLab header buys
-nothing on the signed routes. There is no second direction, and that is the thing worth saying plainly:
-**krow makes no outbound request to a forge at all.** It receives signed deliveries; it never calls one.
-
-That is a subtraction rather than a limitation. A definition could only pin a commit, so something had
-to turn a branch into one — and for a while that was three API clients, a registry of connections, a
-screen to configure them, a token per forge and a poller. `git fetch origin "$KROW_GIT_REVISION"`
-accepts a branch name, so the clone container resolves it instead, on **every** occurrence including
-the scheduled ones krow is not running for: the pod is the only component present at all of them. A
-repository therefore says whether it pins a commit or follows a branch, and the archive gets stronger
-rather than vaguer for it — the clone container prints the commit it actually checked out, the
-archiving watcher reads that line out of the bytes already streaming to the day shard, and a run now
-records what Kubernetes did rather than what krow intended. Gone with the subsystem: polling of any
-kind, the per-forge token, and the `/git` screen.
-
-**Actions runners are ARC's job; their history is krow's.** krow used to launch a self-hosted runner
-per queued workflow job, and that is removed. Registering a runner needs a registration token, minting
-one needs a GitHub App, and signing an App's JWT cannot be delegated to the kubelet the way a
-`secretKeyRef` can — so krow was reading a secret value and calling a forge on the critical path of a
-queued job, the one stated exception to the invariant everything else here is built on. [Actions Runner
-Controller](https://github.com/actions/actions-runner-controller) does the job better anyway:
-scale-to-zero, warm pools, runner groups, all of which krow refused on principle.
-
-What ARC has no answer for is memory. An ephemeral runner pod is created for one workflow job and
-deleted when it ends, taking its logs, its exit code and the fact that it existed with it. So krow
-**observes** the namespace ARC runs them in: the archiving watcher catches those pods on their way out,
-and the admin-only **Runner pods** view of Executions (`/executions?source=runners`) is the only place
-those rows are readable — each
-row linking to the Actions list of the repository it ran for, because what krow keeps is the record
-and what the forge keeps is everything else. The
-chart's `arc.*` values are the containment around that namespace — PodSecurity `baseline`, no ingress,
-egress to the internet minus RFC1918, a quota — and the race the watcher can lose is stated on the
-screen rather than papered over.
-
-ARC installed elsewhere and watched from here is the default and stays first-class. The chart can
-also install ARC's controller — a cluster singleton — from GitHub's chart, vendored unpacked under
-`deploy/helm/krow/charts/` behind `arcController.install`, **off** by default. The runner scale sets,
-one per repository, are installed with GitHub's own chart into the confined namespace. See
-[docs/RUNNERS.md](docs/RUNNERS.md).
-
-krow is **not** a self-hosted Actions runner and does not execute workflow YAML. What a trigger gets you
-instead is a job whose image is digest-pinned, whose parameters are validated, whose credentials are
-Secrets krow created, and whose every run is archived.
-
-Two doors were added beside the screens. **Single sign-on** (OpenID Connect, authorization-code flow
-with PKCE) maps directory groups to roles at every sign-in; local accounts stay available unless you
-turn them off, because the bootstrap administrator is the way back in when the provider is not.
-And two **custom resources**, so the library can be driven from git: Argo CD applies a `Project` or
-an `Inventory`, krow stores it and keeps it in step, and the screens show it read-only with a GitOps
-badge. The chart can render them from its own values (`projects:` and `inventories:`).
-
-Job templates are authored on the screen only. A `Definition` custom resource existed until
-2026-11-17 and was removed, with the `Runtime` one: a template is the thing people tune, and a screen
-that could not save it was the most common complaint. Runtimes come from the chart's catalogue.
-
-`Inventory` is the fleet a play runs against: the host list *and* the `known_hosts` that verifies it,
-in one object. Both halves are declarable because neither is confidential — a host key is public by
-construction, since every client is handed one on connect.
-
-`Project` is a git repository a definition clones from, and it is what closes the loop. The authoring
-form offers no free-text clone URL at all — the URL a job clones comes from a library row and never
-from a request body — and that rule, which is the right one, is what used to make the gap total: a
-`Definition` naming `projectRef: infra` was refused in a cluster where nothing could create `infra`,
-with the remedy being "open the web UI". Its `credentialRef` is a *name*, exactly as on a definition;
-the Secret behind it is derived and has no property in any schema krow ships.
-
-All four are read-only, and that is the position rather than caution: something else owns the spec,
-krow owns nothing but the status, and its Role holds no write verb on any of them — so a compromised
-krow cannot author a job at all. A `Runtime` still cannot shadow a catalogue file.
-
-Next, in order:
-
-1. **Sparse checkout** on a git source, derived from the path the definition already declares. On a
-   monorepo that is the difference between cloning two gigabytes and cloning a few megabytes.
-2. **Terraform / OpenTofu** as a runtime. Variables reach it as `TF_VAR_*`, and a *secret* variable
-   is a credential from the library projected as a `secretKeyRef` the kubelet resolves — so the value
-   never passes through krow, during `plan` and `apply` alike. Two constraints come with it and both
-   are deliberate: the state backend must be **remote and declared**, because two runs of one
-   definition sharing local state would destroy each other's world; and there is no plan-then-approve
-   button, because a pending approval is state on the path of a running job. Either `apply
-   -auto-approve` on a schedule, or plan and apply as two definitions where a person pressing Run
-   *is* the approval. Note that Terraform writes sensitive variables into its state in clear: krow's
-   guarantee holds because krow never holds the state, and your backend now does.
-3. **The supply chain**: SBOM, provenance, a cosign signature, and the chart published as OCI.
-   Pinning Galaxy collections was its precondition — signing an image whose effective content is
-   downloaded at every run is a signature that means less than it looks.
-
-`Project` was the first item on this list and shipped on 2026-09-07. The CRDs live in
-`deploy/helm/krow/crds/`, which Helm installs on a first install and **never upgrades** — so an
-existing cluster needs `kubectl apply -f deploy/helm/krow/crds/krow.dev_projects.yaml` by hand.
-
-There will be no `Credential` custom resource, and that is a decision rather than a gap. A
-credential *is* a Secret krow created, whose name is derived and never submitted. Such an object
-would either name a Secret — which krow derives and never accepts from a submission — or carry a
-value, which krow never stores or reads. GitOps over credentials belongs to External Secrets or
-Sealed Secrets, beside krow.
-
-Job observation for pods that never start, and the informer-derived status on each definition,
-both shipped on 2026-07-29/30.
-
-Further out, and gated on one trigger rather than scheduled: **Postgres** as an alternative to
-SQLite, with **Redis/Valkey** behind it for the login throttle alone. The trigger is wanting a
-second replica — not job volume, which never reaches the database, because a definition krow
-compiled runs whether or not krow is alive. Note that Postgres does not remove the PersistentVolume:
-that exists for the compressed log shards, not for `meta.db`. `docs/DESIGN.md` carries the full reasoning
-and the two things that would have to be true first.
+Roadmap, rejected designs and how each of these got here: [docs/STATE.md](docs/STATE.md).
 
 The design documents are at **[docs/step0/](docs/step0/README.md)**: the model, the boundary
 interfaces, the storage schema, the RBAC, one fully generated manifest, and the failure-mode
