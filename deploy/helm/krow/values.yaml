@@ -172,7 +172,7 @@ jobs:
   serviceAccounts: []
   # The init container that clones a git repository, pinned by digest like every
   # other image krow emits. Override it for an air-gapped mirror.
-  gitImage: docker.io/alpine/git@sha256:2306e2b05ee0ef99f5d25b0779f645b24ae9f91ba187107503592fcdfe78da3a
+  gitImage: docker.io/alpine/git@sha256:af4922c521d27bb75cb34e3c88c763134fec1d454a8e1f857a17558f5ea52fb1
 
   # Emit a NetworkPolicy beside every job. **Off by default.**
   #
