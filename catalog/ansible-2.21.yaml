@@ -27,7 +27,7 @@ spec:
   image:
     repository: docker.io/alpine/ansible
     tag: 2.21.0
-    digest: sha256:9ea5ea913f904c9cb2488fc1c88e24e12fa6822d6a4acb6b0fd17a4a53f0f5c6
+    digest: sha256:18113340aa1a97b0d45d711377ca59c2677e1ca966d9fc8b24ed8e8fcddec21b
 
   workingDir: /workspace
   codeMountPath: /krow/code
@@ -317,7 +317,7 @@ spec:
     image:
       repository: docker.io/alpine/ansible
       tag: 2.21.0
-      digest: sha256:9ea5ea913f904c9cb2488fc1c88e24e12fa6822d6a4acb6b0fd17a4a53f0f5c6
+      digest: sha256:18113340aa1a97b0d45d711377ca59c2677e1ca966d9fc8b24ed8e8fcddec21b
     # -p rather than a requirements.yml: krow installs the list the user declared and does not
     # read or write a manifest inside their repository. --force so a re-run in a fresh emptyDir
     # is not confused by a partially populated target.
