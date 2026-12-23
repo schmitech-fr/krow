@@ -216,6 +216,7 @@ func planRunnerOutcome(set runnerSet, rng *rand.Rand, age, total int) runnerOutc
 	// nobody will ever know more. The screen gives Unknown its own colour and never folds it into
 	// the failures, and that distinction is worth being able to look at.
 	case age == 5 && total >= 6:
+		//lint:ignore SA1019 a phase krow still archives, so the demo shows it
 		o.phase = corev1.PodUnknown
 		o.reason = "NodeLost"
 		o.message = "Node stopped reporting; the runner's outcome was never reported"
@@ -454,6 +455,7 @@ func runnerPod(set runnerSet, namespace string, o runnerOutcome,
 		ImageID: image,
 	}
 
+	//lint:ignore SA1019 a phase krow still archives, so the demo shows it
 	if o.phase == corev1.PodUnknown {
 		// The node stopped reporting, so the last thing it said is still what the status holds: a
 		// container that was running. That is what makes the run Unknown rather than Failed, and
@@ -463,6 +465,7 @@ func runnerPod(set runnerSet, namespace string, o runnerOutcome,
 			Running: &corev1.ContainerStateRunning{StartedAt: metav1.Time{Time: started}},
 		}
 		pod.Status = corev1.PodStatus{
+			//lint:ignore SA1019 a phase krow still archives, so the demo shows it
 			Phase:             corev1.PodUnknown,
 			Reason:            o.reason,
 			Message:           o.message,

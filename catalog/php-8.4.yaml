@@ -15,7 +15,7 @@ spec:
   image:
     repository: docker.io/library/php
     tag: 8.4-cli
-    digest: sha256:cf1d28d27b62f22fba23dd45dea795466d5252e68ae4de220f580f163921305e
+    digest: sha256:d651ca5519da2540f5c7c90488f6e6296a8a768abe6d379a6f53b73d5c413b89
 
   workingDir: /workspace
   codeMountPath: /krow/code

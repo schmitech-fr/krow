@@ -13,6 +13,11 @@ what they mean to someone running this rather than by which package moved.
 - CI runs on every pull request and every push to main, now that the repository is public; every
   action is pinned to a commit, and Renovate keeps those pins current. `docker.yml` is read-only by
   default.
+- The archive's SQLite is 3.54.1 (from 3.53.3). The schema is unchanged, and an archive written by this version
+  opens in 0.7.0.
+- Kubernetes libraries 0.38, Go 1.27.5, templ 0.3.1118 and the other Go modules; the Bash 5.3, Go 1.26,
+  Java 21 and 25, Node 22 and 24, PHP 8.4, Python 3.12 and 3.14 and Ruby 3.4 runtimes on their current
+  digests.
 - Dependencies: brotli 1.2.7 (security; only templ's development proxy imports it, the krow binary does
   not), the git clone image, the Ansible 2.21 and Bash 5.2 runtimes and both Dockerfile bases on their
   current digests, Helm 3.22.2 and kind-action 1.15.2 in CI. An object

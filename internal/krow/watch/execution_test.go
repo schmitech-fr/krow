@@ -272,6 +272,7 @@ func TestNonTerminalAndForeignPodsAreIgnored(t *testing.T) {
 // nor failed, and saying either would be a fabrication.
 func TestAnUnknownPhaseIsRecordedAsUnknown(t *testing.T) {
 	pod := terminatedPod(func(p *corev1.Pod) {
+		//lint:ignore SA1019 the phase terminalPhase still maps
 		p.Status.Phase = corev1.PodUnknown
 		p.Status.Reason = "NodeLost"
 		p.Status.ContainerStatuses = nil
