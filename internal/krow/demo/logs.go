@@ -13,6 +13,7 @@ import (
 
 	"krow/internal/krow/emit"
 	"krow/internal/krow/model"
+	"krow/internal/krow/port"
 )
 
 // LogSource generates the output a container would have written.
@@ -63,6 +64,18 @@ func (l *LogSource) Open(ctx context.Context, namespace, pod, container string) 
 	}
 	body := strings.Join(l.lines(live, container), "\n") + "\n"
 	return io.NopCloser(strings.NewReader(body)), nil
+}
+
+// LiveRunners is the cluster's read of a runner in progress with generated output, for the reason LogSource
+// gives: the fake clientset has only one log to answer with.
+type LiveRunners struct {
+	port.LiveRunners
+	Logs *LogSource
+}
+
+// RunnerLog implements port.LiveRunners. All of the output whatever tailLines asks: there is little of it.
+func (l LiveRunners) RunnerLog(ctx context.Context, namespace, pod, container string, _ int64) (io.ReadCloser, error) {
+	return l.Logs.Open(ctx, namespace, pod, container)
 }
 
 // lines picks the shape of output for this container.

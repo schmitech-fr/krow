@@ -110,12 +110,12 @@ hold is the way back rather than a copy. The link is the repository's Actions li
 krow reads nothing from the cluster for it. Recorded on the row at capture time rather than derived at
 render time, because a URL computed from today's values is not a fact about a run from March.
 
-**A log viewer for runner output was considered and refused** on 2026-09-05. Workflow *steps* are not in
-the pod's log at all — the runner container prints its listener's transcript, and the step output goes to
-GitHub — so rendering them would first require `ACTIONS_RUNNER_PRINT_LOG_TO_STDOUT`, which multiplies a
-runner's log by two orders of magnitude and therefore multiplies the capture loss measured above. The
-trade was steps in exchange for logs, to rebuild something the forge already does better. One link costs
-three orders of magnitude less and is strictly more useful.
+**A log viewer for runner output was refused** on 2026-09-05, and still is: what a step prints goes to
+GitHub and not to the pod. The *steps themselves* are in the pod's log, contrary to what this file said then:
+the runner image already sets `ACTIONS_RUNNER_PRINT_LOG_TO_STDOUT`, and that diagnostic log names each step
+and its result. Since 2026-12-23 a runner's page draws them (`watch.RunnerStepsParser`), live and archived.
+A `workflow_job` webhook (sent when the job starts and when it ends, not per step) and the REST API (a token
+and outbound requests) were the alternatives.
 
 The overview has one rule worth knowing before editing it: **a figure that cannot be computed
 is never rendered as a number.** No runs in the window means "—" and not 100%; an `Unknown`

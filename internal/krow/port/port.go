@@ -619,7 +619,11 @@ type LiveStream struct {
 	// Job krow did not emit. It is what a reader's access is decided by: a run is addressed by its Job's
 	// name, and a name says nothing about who may read what it prints.
 	DefinitionID string
-	// Steps is what each container of the pod is doing, in run order. Filled by LiveSteps.Steps only.
+	// ScaleSet and StartedAt describe a runner pod. Filled by LiveRunners.Runner only.
+	ScaleSet  string
+	StartedAt time.Time
+	// Steps is what each container of the pod is doing, in run order. Filled by LiveSteps.Steps and
+	// LiveRunners.Runner only.
 	Steps []archive.Step
 }
 
@@ -773,6 +777,18 @@ type ActiveRuns interface {
 // rule the Runners screen already applies (Server.mayReadObservedRuns).
 type ActiveRunners interface {
 	ActiveRunners(ctx context.Context, namespace string) ([]ActiveRunner, error)
+}
+
+// LiveRunners reads one runner pod in progress, for its page: LiveSteps for a pod krow only observes.
+//
+// The same rules: it reads and never writes, and keeps nothing between calls. LiveStream.DefinitionID
+// is always empty — a runner has no owner — so the UI admits an unrestricted reader only, and asks that
+// before it calls this.
+type LiveRunners interface {
+	// Runner reports the pod's containers in run order. ErrNotFound when there is no such runner pod.
+	Runner(ctx context.Context, namespace, pod string) (LiveStream, error)
+	// RunnerLog opens one container's output as it stands, not followed: all of it when tailLines is 0.
+	RunnerLog(ctx context.Context, namespace, pod, container string, tailLines int64) (io.ReadCloser, error)
 }
 
 // ActiveRunner is one runner pod that has not terminated, as metadata only.

@@ -5,6 +5,11 @@ what they mean to someone running this rather than by which package moved.
 
 ## Unreleased
 
+- **A GitHub Actions runner shows the steps of its workflow job**: name, state, duration, the step in
+  progress and the one that failed, with the pod's containers on a line below. Read from the runner's own
+  output, so it needs no token, no webhook and no new grant, and runs already archived have theirs. What a
+  step printed stays at GitHub.
+- A runner in progress has a page of its own, which becomes the archived run's when it ends.
 - CI runs on every pull request and every push to main, now that the repository is public; every
   action is pinned to a commit, and Renovate keeps those pins current. `docker.yml` is read-only by
   default.

@@ -93,7 +93,10 @@ func (k *Kubelet) Run(ctx context.Context) error {
 		// On its own goroutine, because it deliberately spends a few seconds creating pods slowly
 		// — see arcCreateInterval — and the Job informer below must not wait for it. It seeds once
 		// and returns; there is nothing to supervise and nothing that outlives ctx.
-		go seedRunners(ctx, k.Client, k.ARCNamespace, k.Logger)
+		go func() {
+			seedRunners(ctx, k.Client, k.ARCNamespace, k.Logger)
+			runLiveRunners(ctx, k.Client, k.ARCNamespace, k.Logger)
+		}()
 	}
 
 	factory := informers.NewSharedInformerFactoryWithOptions(k.Client, time.Minute,

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math/rand/v2"
+	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -115,6 +116,8 @@ type runnerSet struct {
 	// https://github.com/<owner> does: `repository` is then the owner, ForgeLinks has no page to link
 	// to, and each run serves one of these — named only by the runner's own output.
 	orgRepositories []string
+	// dind gives the pods the two containers ARC's containerMode "dind" adds before the runner.
+	dind bool
 	// hash stands in for the pod-template-hash the EphemeralRunnerSet carries, so the generated
 	// pod names have the shape a real one has.
 	hash string
@@ -145,6 +148,7 @@ func runnerSets() []runnerSet {
 		// many repositories, and the row is named after whichever one the run served.
 		{name: "acme-ci", repository: "acme", hash: "c41e0",
 			orgRepositories: []string{"acme/api", "acme/web", "acme/infra"},
+			dind:            true,
 			everyHours:      3, failureRate: 0.12},
 	}
 }
@@ -410,6 +414,15 @@ func runnerPod(set runnerSet, namespace string, o runnerOutcome,
 		},
 	}
 
+	if set.dind {
+		always := corev1.ContainerRestartPolicyAlways
+		pod.Spec.InitContainers = []corev1.Container{
+			{Name: "init-dind-externals", Image: image},
+			// A sidecar: Kubernetes starts it before the runner and stops it after.
+			{Name: "dind", Image: image, RestartPolicy: &always},
+		}
+	}
+
 	if o.neverStarted {
 		// Pending with a waiting reason, which is what a pod whose image will not pull looks like
 		// for as long as it exists. No StartTime and no terminated state: nothing ran, so a
@@ -456,6 +469,7 @@ func runnerPod(set runnerSet, namespace string, o runnerOutcome,
 			StartTime:         &metav1.Time{Time: started},
 			ContainerStatuses: []corev1.ContainerStatus{status},
 		}
+		addDindStatuses(pod, start, time.Time{})
 		return pod
 	}
 
@@ -475,7 +489,73 @@ func runnerPod(set runnerSet, namespace string, o runnerOutcome,
 		StartTime:         &metav1.Time{Time: started},
 		ContainerStatuses: []corev1.ContainerStatus{status},
 	}
+	addDindStatuses(pod, start, finished)
 	return pod
+}
+
+// addDindStatuses gives the dind mode's two containers their status. A zero finished is a sidecar that is
+// still running.
+func addDindStatuses(pod *corev1.Pod, start, finished time.Time) {
+	if len(pod.Spec.InitContainers) == 0 {
+		return
+	}
+	copied := start.Add(2 * time.Second)
+	ended := func(from, to time.Time) corev1.ContainerState {
+		return corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{
+			Reason: "Completed", StartedAt: metav1.Time{Time: from}, FinishedAt: metav1.Time{Time: to}}}
+	}
+	dind := corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: metav1.Time{Time: copied}}}
+	if !finished.IsZero() {
+		dind = ended(copied, finished.Add(time.Second))
+	}
+	pod.Status.InitContainerStatuses = []corev1.ContainerStatus{
+		{Name: "init-dind-externals", State: ended(start, copied)},
+		{Name: "dind", State: dind},
+	}
+}
+
+// The runner in progress: how long one lasts, and the pause before the next.
+const (
+	liveRunnerDuration = 3 * time.Minute
+	liveRunnerPause    = 30 * time.Second
+)
+
+// runLiveRunners keeps one runner pod in progress, so that a run can be watched from its first step to the
+// archive. One after another until ctx is cancelled.
+func runLiveRunners(ctx context.Context, client kubernetes.Interface, namespace string, logger *slog.Logger) {
+	set := runnerSets()[3] // the organisation-scoped one, whose pods have every container
+	wait := func(d time.Duration) bool {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(d):
+			return true
+		}
+	}
+	for n := 0; ; n++ {
+		start := time.Now().UTC()
+		done := runnerPod(set, namespace, runnerOutcome{phase: corev1.PodSucceeded}, start, liveRunnerDuration,
+			"node-1", strings.ToLower(ulid.Derive(start, fmt.Sprintf("live-%d", n))[21:]))
+		pod := done.DeepCopy()
+		running := corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: *pod.Status.StartTime}}
+		pod.Status.Phase = corev1.PodRunning
+		pod.Status.ContainerStatuses[0].State = running
+		addDindStatuses(pod, start, time.Time{})
+		if _, err := client.CoreV1().Pods(namespace).Create(ctx, pod, metav1.CreateOptions{}); err != nil {
+			logger.Warn("demo: could not create a runner in progress", "pod", pod.Name, "err", err)
+			return
+		}
+		if !wait(liveRunnerDuration) {
+			return
+		}
+		if _, err := client.CoreV1().Pods(namespace).UpdateStatus(ctx, done, metav1.UpdateOptions{}); err != nil {
+			logger.Warn("demo: could not finish a runner", "pod", pod.Name, "err", err)
+			return
+		}
+		if !wait(liveRunnerPause) {
+			return
+		}
+	}
 }
 
 // isRunnerPod reports whether a pod came from the fake controller above.
@@ -538,7 +618,66 @@ func workerContext(at, repository, podName string) []string {
 		}
 		out = append(out, w+"         {", w+`           "k": "`+kv[0]+`",`, w+`           "v": "`+kv[1]+`"`)
 	}
-	return append(out, w+"         }", w+"       ]", w+"     }", w+"  }.")
+	out = append(out, w+"         }", w+"       ]", w+"     },", w+`     "steps": [`)
+	for i, st := range runnerSteps {
+		if st.post {
+			continue
+		}
+		if i > 0 {
+			out[len(out)-1] += ","
+		}
+		out = append(out, w+`       { "type": "action", "displayNameToken": "`+st.name+`" }`)
+	}
+	return append(out, w+"     ]", w+"  }.")
+}
+
+// runnerSteps is the workflow job every generated runner serves. share is the part of the run each step
+// takes, relative to the others.
+var runnerSteps = []struct {
+	name  string
+	share int
+	post  bool
+}{
+	{name: "Checkout", share: 4}, {name: "Set up Go", share: 9}, {name: "Lint", share: 13},
+	{name: "Unit tests", share: 34}, {name: "Build image", share: 26}, {name: "Push image", share: 8},
+	{name: "Post Set up Go", share: 2, post: true}, {name: "Post Checkout", share: 1, post: true},
+}
+
+// failedRunnerStep is the step a failed run stops in.
+const failedRunnerStep = 3
+
+// stepLines is what the runner's worker logs of those steps between from and to, up to until: an
+// unfinished run has said nothing of what comes after now.
+func stepLines(from, to, until time.Time, failed bool) []string {
+	var out []string
+	say := func(at time.Time, s string) {
+		if !at.After(until) {
+			out = append(out, "[WORKER "+at.UTC().Format("2006-01-02 15:04:05Z")+" INFO StepsRunner] "+s)
+		}
+	}
+	// A failed run skips steps, and the others share its time.
+	total := 0
+	for i, st := range runnerSteps {
+		if !failed || i <= failedRunnerStep || st.post {
+			total += st.share
+		}
+	}
+	at := from
+	for i, st := range runnerSteps {
+		say(at, "Processing step: DisplayName='"+st.name+"'")
+		switch {
+		case failed && i > failedRunnerStep && !st.post:
+			say(at, "No need for updating job result with current step result 'Skipped'.")
+			continue
+		case failed && i == failedRunnerStep:
+			at = at.Add(to.Sub(from) * time.Duration(st.share) / time.Duration(total+2))
+			say(at, "Update job result with current step result 'Failed'.")
+		default:
+			at = at.Add(to.Sub(from) * time.Duration(st.share) / time.Duration(total+2))
+			say(at, "No need for updating job result with current step result 'Succeeded'.")
+		}
+	}
+	return out
 }
 
 // runnerLines is the output the actions-runner binary writes, imitated.
@@ -576,13 +715,18 @@ func runnerLines(pod *corev1.Pod, container string, failed bool) []string {
 	)
 	out = append(out, workerContext(stamp(started.Add(5*time.Second)), runnerRepository(pod), pod.Name)...)
 
+	setUp := started.Add(8 * time.Second)
 	finished, ok := runnerFinishedAt(pod)
+	if !ok && pod.Status.Phase == corev1.PodRunning {
+		return append(out, stepLines(setUp, started.Add(liveRunnerDuration), time.Now(), false)...)
+	}
 	if !ok {
 		// The node stopped reporting mid-job, so the transcript simply stops. Inventing a
 		// completion line would make the output disagree with the row above it, which says Unknown
 		// precisely because nobody can say how this ended.
 		return append(out, stamp(started.Add(20*time.Second))+": Job build is still running")
 	}
+	out = append(out, stepLines(setUp, finished, finished, failed)...)
 	result := "Succeeded"
 	if failed {
 		result = "Failed"

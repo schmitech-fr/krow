@@ -3,6 +3,7 @@ package apply
 import (
 	"context"
 	"fmt"
+	"io"
 	"sort"
 
 	corev1 "k8s.io/api/core/v1"
@@ -10,6 +11,7 @@ import (
 
 	"krow/internal/krow/emit"
 	"krow/internal/krow/port"
+	"krow/internal/krow/watch"
 )
 
 // Active lists the Jobs krow emitted in namespace that still have an active pod, newest first.
@@ -49,9 +51,8 @@ func (c *Cluster) Active(ctx context.Context, namespace string) ([]port.ActiveRu
 	return out, nil
 }
 
-// labelScaleSetName is ARC's label on every runner pod. Spelled here rather than imported from watch,
-// which this package does not depend on; watch.LabelARCScaleSetName is the same string.
-const labelScaleSetName = "actions.github.com/scale-set-name"
+// labelScaleSetName is ARC's label on every runner pod.
+const labelScaleSetName = watch.LabelARCScaleSetName
 
 // ActiveRunners lists ARC's runner pods in namespace that have not terminated, newest first.
 //
@@ -79,4 +80,49 @@ func (c *Cluster) ActiveRunners(ctx context.Context, namespace string) ([]port.A
 	}
 	sort.SliceStable(out, func(i, k int) bool { return out[i].StartedAt.After(out[k].StartedAt) })
 	return out, nil
+}
+
+// Runner implements port.LiveRunners.
+//
+// A LIST and not a GET: the chart grants krow no `get` on pods in the runners' namespace. Selected by
+// ARC's label, so a pod that is not a runner is not found, and compared by name here as well, because
+// the fake clientset ignores field selectors.
+func (c *Cluster) Runner(ctx context.Context, namespace, name string) (port.LiveStream, error) {
+	pod, err := c.runnerPod(ctx, namespace, name)
+	if err != nil {
+		return port.LiveStream{}, err
+	}
+	over := pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed
+	out := port.LiveStream{Pod: pod.Name, Done: over, Steps: watch.Steps(pod, over), ScaleSet: pod.Labels[labelScaleSetName]}
+	if pod.Status.StartTime != nil {
+		out.StartedAt = pod.Status.StartTime.UTC()
+	}
+	return out, nil
+}
+
+// RunnerLog implements port.LiveRunners.
+func (c *Cluster) RunnerLog(ctx context.Context, namespace, name, container string, tailLines int64) (io.ReadCloser, error) {
+	pod, err := c.runnerPod(ctx, namespace, name)
+	if err != nil {
+		return nil, err
+	}
+	return c.containerLog(ctx, pod, container, tailLines)
+}
+
+func (c *Cluster) runnerPod(ctx context.Context, namespace, name string) (*corev1.Pod, error) {
+	if c == nil || c.Client == nil {
+		return nil, fmt.Errorf("runner %s/%s: %w", namespace, name, port.ErrClusterUnavailable)
+	}
+	pods, err := c.Client.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{
+		LabelSelector: labelScaleSetName, FieldSelector: "metadata.name=" + name,
+	})
+	if err != nil {
+		return nil, c.wrap(err, "list Pods", "", namespace)
+	}
+	for i := range pods.Items {
+		if pods.Items[i].Name == name {
+			return &pods.Items[i], nil
+		}
+	}
+	return nil, fmt.Errorf("runner %s/%s: %w", namespace, name, port.ErrNotFound)
 }

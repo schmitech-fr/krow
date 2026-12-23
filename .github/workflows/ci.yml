@@ -345,7 +345,8 @@ jobs:
           curl -s http://localhost:18080/executions > /tmp/act
           # Addressed by name since #56: a job by its own, a run by its Kubernetes Job's.
           def=$(grep -o 'href="/jobs/[a-z0-9-]*"' /tmp/home | sed -n '1{s/href="//;s/"//;p}')
-          exec=$(grep -o 'href="/executions/[a-z0-9-]*"' /tmp/act | sed -n '1{s/href="//;s/"//;p}')
+          # Not a runner's: one in progress heads this page, and it has no archived output to check.
+          exec=$(grep -o 'href="/executions/[a-z0-9-]*"' /tmp/act | sed -n '/-runner-/d;p' | sed -n '1{s/href="//;s/"//;p}')
           [ -n "$def" ] || { echo "FAIL: no definition was seeded"; exit 1; }
           [ -n "$exec" ] || { echo "FAIL: no execution was seeded"; exit 1; }
           check "$def" 2000

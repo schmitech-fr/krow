@@ -247,7 +247,8 @@ var routePolicies = []policy{
 	{pattern: "GET /executions/{ref}/pipeline", need: model.RoleViewer,
 		why: "the step tiles of a run, polled by its live page. Scoped like the page: an archived run " +
 			"through mayReadExecution, a run in progress by the definition its Job's own label names. One " +
-			"read of the pod per poll and no log stream, so it is not under the live-stream cap"},
+			"read of the pod per poll and no log stream, so it is not under the live-stream cap. A runner in " +
+			"progress belongs to no organisation: an unrestricted reader only, as on the Runners screen"},
 	{pattern: "GET /executions/{ref}/steps/{container}", need: model.RoleViewer,
 		why: "one step's or one task's output, the panel a tile opens. The same checks as the run page and " +
 			"the live stream, for the same reason: a job can print its own mounted credential. Bounded like " +

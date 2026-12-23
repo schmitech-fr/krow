@@ -424,6 +424,7 @@ func run(logger *slog.Logger) error {
 		}
 		return rt.Spec.Dependencies.ResolvedPattern, rt.Spec.Dependencies.ResolvedPattern != ""
 	}
+	var demoLogs *demo.LogSource // nil outside demo mode
 	watcher := watch.New(clients.Typed, archiver, cfg.jobsNamespace, logger)
 	if cfg.arcNamespace != "" {
 		// The way back to the forge, wired only where there is a namespace to observe.
@@ -461,7 +462,8 @@ func run(logger *slog.Logger) error {
 		// would make the demo's archive correct and useless to read. This generates output shaped
 		// like the runtime that would have produced it — the same principle as demo.Kubelet: fake
 		// the cluster, never the product.
-		watcher.Logs = demo.NewLogSource(clients.Typed, cfg.jobsNamespace)
+		demoLogs = demo.NewLogSource(clients.Typed, cfg.jobsNamespace)
+		watcher.Logs = demoLogs
 	}
 	// The cancel path's capture hook, joined here because neither half can own the other.
 	//
@@ -545,6 +547,7 @@ func run(logger *slog.Logger) error {
 		Active:    activeRuns(applier),
 		// The runner pods in progress, from the namespace the watcher observes. Same *Cluster as Active.
 		Runners:         activeRunners(applier),
+		LiveRunners:     liveRunners(applier, demoLogs),
 		RunnerNamespace: cfg.arcNamespace,
 		// Empty means the webhook route refuses everything. Guard enforces that, in every
 		// authentication mode — including --auth off, where it passes all other routes through.

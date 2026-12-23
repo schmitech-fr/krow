@@ -1,0 +1,141 @@
+2026-12-01 10:00:00Z: Listening for Jobs
+2026-12-01 10:00:05Z: Running job: build
+[WORKER 2026-12-01 10:00:06Z INFO Worker] Job message:
+[WORKER 2026-12-01 10:00:06Z INFO Worker]  {
+[WORKER 2026-12-01 10:00:06Z INFO Worker]   "jobDisplayName": "build",
+[WORKER 2026-12-01 10:00:06Z INFO Worker]   "contextData": {
+[WORKER 2026-12-01 10:00:06Z INFO Worker]     "strategy": {
+[WORKER 2026-12-01 10:00:06Z INFO Worker]       "steps": [
+[WORKER 2026-12-01 10:00:06Z INFO Worker]         "nested"
+[WORKER 2026-12-01 10:00:06Z INFO Worker]       ]
+[WORKER 2026-12-01 10:00:06Z INFO Worker]     }
+[WORKER 2026-12-01 10:00:06Z INFO Worker]   },
+[WORKER 2026-12-01 10:00:06Z INFO Worker]   "steps": [
+[WORKER 2026-12-01 10:00:06Z INFO Worker]     {
+[WORKER 2026-12-01 10:00:06Z INFO Worker]       "type": "action",
+[WORKER 2026-12-01 10:00:06Z INFO Worker]       "reference": {
+[WORKER 2026-12-01 10:00:06Z INFO Worker]         "type": "repository",
+[WORKER 2026-12-01 10:00:06Z INFO Worker]         "name": "actions/checkout",
+[WORKER 2026-12-01 10:00:06Z INFO Worker]         "ref": "v4",
+[WORKER 2026-12-01 10:00:06Z INFO Worker]         "repositoryType": "GitHub",
+[WORKER 2026-12-01 10:00:06Z INFO Worker]         "path": ""
+[WORKER 2026-12-01 10:00:06Z INFO Worker]       },
+[WORKER 2026-12-01 10:00:06Z INFO Worker]       "condition": "success()",
+[WORKER 2026-12-01 10:00:06Z INFO Worker]       "id": "a",
+[WORKER 2026-12-01 10:00:06Z INFO Worker]       "name": "actionscheckout"
+[WORKER 2026-12-01 10:00:06Z INFO Worker]     },
+[WORKER 2026-12-01 10:00:06Z INFO Worker]     {
+[WORKER 2026-12-01 10:00:06Z INFO Worker]       "type": "action",
+[WORKER 2026-12-01 10:00:06Z INFO Worker]       "reference": {
+[WORKER 2026-12-01 10:00:06Z INFO Worker]         "type": "script"
+[WORKER 2026-12-01 10:00:06Z INFO Worker]       },
+[WORKER 2026-12-01 10:00:06Z INFO Worker]       "displayNameToken": {
+[WORKER 2026-12-01 10:00:06Z INFO Worker]         "type": 3,
+[WORKER 2026-12-01 10:00:06Z INFO Worker]         "file": 1,
+[WORKER 2026-12-01 10:00:06Z INFO Worker]         "line": 15,
+[WORKER 2026-12-01 10:00:06Z INFO Worker]         "col": 15,
+[WORKER 2026-12-01 10:00:06Z INFO Worker]         "expr": "format('Test {0}', matrix.go)"
+[WORKER 2026-12-01 10:00:06Z INFO Worker]       },
+[WORKER 2026-12-01 10:00:06Z INFO Worker]       "inputs": {
+[WORKER 2026-12-01 10:00:06Z INFO Worker]         "type": 2,
+[WORKER 2026-12-01 10:00:06Z INFO Worker]         "map": [
+[WORKER 2026-12-01 10:00:06Z INFO Worker]           {
+[WORKER 2026-12-01 10:00:06Z INFO Worker]             "key": "script",
+[WORKER 2026-12-01 10:00:06Z INFO Worker]             "value": {
+[WORKER 2026-12-01 10:00:06Z INFO Worker]               "type": 0,
+[WORKER 2026-12-01 10:00:06Z INFO Worker]               "file": 1,
+[WORKER 2026-12-01 10:00:06Z INFO Worker]               "line": 16,
+[WORKER 2026-12-01 10:00:06Z INFO Worker]               "col": 14,
+[WORKER 2026-12-01 10:00:06Z INFO Worker]               "lit": "go test ./..."
+[WORKER 2026-12-01 10:00:06Z INFO Worker]             }
+[WORKER 2026-12-01 10:00:06Z INFO Worker]           }
+[WORKER 2026-12-01 10:00:06Z INFO Worker]         ]
+[WORKER 2026-12-01 10:00:06Z INFO Worker]       },
+[WORKER 2026-12-01 10:00:06Z INFO Worker]       "condition": "success()",
+[WORKER 2026-12-01 10:00:06Z INFO Worker]       "id": "b",
+[WORKER 2026-12-01 10:00:06Z INFO Worker]       "name": "run1"
+[WORKER 2026-12-01 10:00:06Z INFO Worker]     },
+[WORKER 2026-12-01 10:00:06Z INFO Worker]     {
+[WORKER 2026-12-01 10:00:06Z INFO Worker]       "type": "action",
+[WORKER 2026-12-01 10:00:06Z INFO Worker]       "reference": {
+[WORKER 2026-12-01 10:00:06Z INFO Worker]         "type": "script"
+[WORKER 2026-12-01 10:00:06Z INFO Worker]       },
+[WORKER 2026-12-01 10:00:06Z INFO Worker]       "inputs": {
+[WORKER 2026-12-01 10:00:06Z INFO Worker]         "type": 2,
+[WORKER 2026-12-01 10:00:06Z INFO Worker]         "map": [
+[WORKER 2026-12-01 10:00:06Z INFO Worker]           {
+[WORKER 2026-12-01 10:00:06Z INFO Worker]             "key": "script",
+[WORKER 2026-12-01 10:00:06Z INFO Worker]             "value": {
+[WORKER 2026-12-01 10:00:06Z INFO Worker]               "type": 0,
+[WORKER 2026-12-01 10:00:06Z INFO Worker]               "file": 1,
+[WORKER 2026-12-01 10:00:06Z INFO Worker]               "line": 17,
+[WORKER 2026-12-01 10:00:06Z INFO Worker]               "col": 14,
+[WORKER 2026-12-01 10:00:06Z INFO Worker]               "lit": "make image\nmake push"
+[WORKER 2026-12-01 10:00:06Z INFO Worker]             }
+[WORKER 2026-12-01 10:00:06Z INFO Worker]           }
+[WORKER 2026-12-01 10:00:06Z INFO Worker]         ]
+[WORKER 2026-12-01 10:00:06Z INFO Worker]       },
+[WORKER 2026-12-01 10:00:06Z INFO Worker]       "condition": "success()",
+[WORKER 2026-12-01 10:00:06Z INFO Worker]       "id": "c",
+[WORKER 2026-12-01 10:00:06Z INFO Worker]       "name": "run2"
+[WORKER 2026-12-01 10:00:06Z INFO Worker]     },
+[WORKER 2026-12-01 10:00:06Z INFO Worker]     {
+[WORKER 2026-12-01 10:00:06Z INFO Worker]       "type": "action",
+[WORKER 2026-12-01 10:00:06Z INFO Worker]       "reference": {
+[WORKER 2026-12-01 10:00:06Z INFO Worker]         "type": "script"
+[WORKER 2026-12-01 10:00:06Z INFO Worker]       },
+[WORKER 2026-12-01 10:00:06Z INFO Worker]       "displayNameToken": {
+[WORKER 2026-12-01 10:00:06Z INFO Worker]         "type": 0,
+[WORKER 2026-12-01 10:00:06Z INFO Worker]         "file": 1,
+[WORKER 2026-12-01 10:00:06Z INFO Worker]         "line": 19,
+[WORKER 2026-12-01 10:00:06Z INFO Worker]         "col": 15,
+[WORKER 2026-12-01 10:00:06Z INFO Worker]         "lit": "Publish"
+[WORKER 2026-12-01 10:00:06Z INFO Worker]       },
+[WORKER 2026-12-01 10:00:06Z INFO Worker]       "inputs": {
+[WORKER 2026-12-01 10:00:06Z INFO Worker]         "type": 2,
+[WORKER 2026-12-01 10:00:06Z INFO Worker]         "map": [
+[WORKER 2026-12-01 10:00:06Z INFO Worker]           {
+[WORKER 2026-12-01 10:00:06Z INFO Worker]             "key": "script",
+[WORKER 2026-12-01 10:00:06Z INFO Worker]             "value": "make publish"
+[WORKER 2026-12-01 10:00:06Z INFO Worker]           }
+[WORKER 2026-12-01 10:00:06Z INFO Worker]         ]
+[WORKER 2026-12-01 10:00:06Z INFO Worker]       },
+[WORKER 2026-12-01 10:00:06Z INFO Worker]       "condition": "success()",
+[WORKER 2026-12-01 10:00:06Z INFO Worker]       "id": "d",
+[WORKER 2026-12-01 10:00:06Z INFO Worker]       "name": "run3"
+[WORKER 2026-12-01 10:00:06Z INFO Worker]     }
+[WORKER 2026-12-01 10:00:06Z INFO Worker]   ],
+[WORKER 2026-12-01 10:00:06Z INFO Worker]   "fileTable": [
+[WORKER 2026-12-01 10:00:06Z INFO Worker]     ".github/workflows/ci.yml"
+[WORKER 2026-12-01 10:00:06Z INFO Worker]   ]
+[WORKER 2026-12-01 10:00:06Z INFO Worker] }.
+[WORKER 2026-12-01 10:00:07Z INFO JobExtension] Adding .
+[WORKER 2026-12-01 10:00:09Z INFO StepsRunner] Processing step: DisplayName='Initialize containers'
+[WORKER 2026-12-01 10:00:09Z INFO StepsRunner] Evaluating: success()
+[WORKER 2026-12-01 10:00:09Z INFO StepsRunner] Starting the step.
+[WORKER 2026-12-01 10:00:11Z INFO StepsRunner] Step result: 
+[WORKER 2026-12-01 10:00:11Z INFO StepsRunner] No need for updating job result with current step result 'Succeeded'.
+[WORKER 2026-12-01 10:00:11Z INFO StepsRunner] Processing step: DisplayName='Run actions/checkout@v4'
+[WORKER 2026-12-01 10:00:11Z INFO StepsRunner] Evaluating: success()
+[WORKER 2026-12-01 10:00:11Z INFO StepsRunner] Starting the step.
+[WORKER 2026-12-01 10:00:15Z INFO StepsRunner] Step result: 
+[WORKER 2026-12-01 10:00:15Z INFO StepsRunner] No need for updating job result with current step result 'Succeeded'.
+[WORKER 2026-12-01 10:00:15Z INFO StepsRunner] Processing step: DisplayName='Test 1.27'
+[WORKER 2026-12-01 10:00:15Z INFO StepsRunner] Evaluating: success()
+[WORKER 2026-12-01 10:00:15Z INFO StepsRunner] Starting the step.
+[WORKER 2026-12-01 10:00:56Z INFO StepsRunner] Step result: Failed
+[WORKER 2026-12-01 10:00:56Z INFO StepsRunner] Update job result with current step result 'Failed'.
+[WORKER 2026-12-01 10:00:56Z INFO StepsRunner] Processing step: DisplayName='Run make image'
+[WORKER 2026-12-01 10:00:56Z INFO StepsRunner] Evaluating: success()
+[WORKER 2026-12-01 10:00:56Z INFO StepsRunner] Skipping step due to condition evaluation.
+[WORKER 2026-12-01 10:00:56Z INFO StepsRunner] No need for updating job result with current step result 'Skipped'.
+[WORKER 2026-12-01 10:00:56Z INFO StepsRunner] Processing step: DisplayName='Publish'
+[WORKER 2026-12-01 10:00:56Z INFO StepsRunner] Evaluating: success()
+[WORKER 2026-12-01 10:00:56Z INFO StepsRunner] Skipping step due to condition evaluation.
+[WORKER 2026-12-01 10:00:56Z INFO StepsRunner] No need for updating job result with current step result 'Skipped'.
+[WORKER 2026-12-01 10:00:56Z INFO StepsRunner] Processing step: DisplayName='Post Run actions/checkout@v4'
+[WORKER 2026-12-01 10:00:56Z INFO StepsRunner] Evaluating: success()
+[WORKER 2026-12-01 10:00:56Z INFO StepsRunner] Starting the step.
+[WORKER 2026-12-01 10:00:57Z INFO StepsRunner] Step result: 
+[WORKER 2026-12-01 10:00:57Z INFO StepsRunner] No need for updating job result with current step result 'Succeeded'.
+2026-12-01 10:00:58Z: Job build completed with result: Failed
