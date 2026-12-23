@@ -97,12 +97,12 @@ column, URL and log field. Reading one with the other:
 ## Install
 
 ```sh
-git clone --depth 1 --branch v0.7.0 https://github.com/schmitech-fr/krow
+git clone --depth 1 --branch v0.8.0 https://github.com/schmitech-fr/krow
 helm install krow krow/deploy/helm/krow -n krow --create-namespace
 kubectl -n krow port-forward svc/krow 8080:8080
 ```
 
-The chart runs the public image `ghcr.io/schmitech-fr/krow:v0.7.0`. Ingress, accounts and SSO:
+The chart runs the public image `ghcr.io/schmitech-fr/krow:v0.8.0`. Ingress, accounts and SSO:
 [Deploying it](#deploying-it).
 
 ## The test every feature has to pass

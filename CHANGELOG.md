@@ -3,25 +3,32 @@
 Notable changes, newest first. Generated from Conventional Commits; entries are grouped by
 what they mean to someone running this rather than by which package moved.
 
-## Unreleased
+## 0.8.0 — 2026-12-23
 
-- **A GitHub Actions runner shows the steps of its workflow job**: name, state, duration, the step in
-  progress and the one that failed, with the pod's containers on a line below. Read from the runner's own
-  output, so it needs no token, no webhook and no new grant, and runs already archived have theirs. What a
-  step printed stays at GitHub.
+A GitHub Actions runner shows the steps of its job. Nothing to do before the upgrade: no migration, no new
+grant, no new setting. An archive written by this version opens in 0.7.0.
+
+### Runners
+
+- **A runner shows the steps of its workflow job**: name, state, duration, the step in progress and the one
+  that failed, with the pod's containers on a line below. Read from the runner's own output, so it needs no
+  token and no webhook, and runs already archived have theirs. What a step printed stays at GitHub.
 - A runner in progress has a page of its own, which becomes the archived run's when it ends.
-- CI runs on every pull request and every push to main, now that the repository is public; every
-  action is pinned to a commit, and Renovate keeps those pins current. `docker.yml` is read-only by
-  default.
-- The archive's SQLite is 3.54.1 (from 3.53.3). The schema is unchanged, and an archive written by this version
-  opens in 0.7.0.
-- Kubernetes libraries 0.38, Go 1.27.5, templ 0.3.1118 and the other Go modules; the Bash 5.3, Go 1.26,
-  Java 21 and 25, Node 22 and 24, PHP 8.4, Python 3.12 and 3.14 and Ruby 3.4 runtimes on their current
-  digests.
-- Dependencies: brotli 1.2.7 (security; only templ's development proxy imports it, the krow binary does
-  not), the git clone image, the Ansible 2.21 and Bash 5.2 runtimes and both Dockerfile bases on their
-  current digests, Helm 3.22.2 and kind-action 1.15.2 in CI. An object
-  already in the cluster keeps the digest it was applied with until its template is applied again.
+
+### Dependencies
+
+- The archive's SQLite is 3.54.1 (from 3.53.3), on the same schema.
+- Kubernetes libraries 0.38, Go 1.27.5, templ 0.3.1118 and the other Go modules.
+- brotli 1.2.7 (security). Only templ's development proxy imports it; the krow binary does not.
+- The git clone image and twelve runtimes on their current digests: Ansible 2.21, Bash 5.2 and 5.3, Go 1.26,
+  Java 21 and 25, Node 22 and 24, PHP 8.4, Python 3.12 and 3.14, Ruby 3.4. An object already in the cluster
+  keeps the digest it was applied with until its template is applied again.
+
+### Development
+
+- CI runs on every pull request and every push to main; every action is pinned to a commit, and Renovate
+  keeps those pins current. `docker.yml` is read-only by default.
+- Helm 3.22.2, kind-action 1.15.2 and staticcheck 0.8.2.
 
 ## 0.7.0 — 2026-12-11
 
