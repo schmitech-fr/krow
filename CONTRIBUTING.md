@@ -23,7 +23,7 @@ Before you open a pull request, run the whole pipeline **on your machine** (it w
 average under 6 and runs Go two packages at a time, so it shares the machine):
 
 ```sh
-KROW_HELM=/path/to/helm-v3.19/dir hack/local-ci.py        # go, docker-build, kind, e2e
+KROW_HELM=/path/to/helm-v3.22/dir hack/local-ci.py        # go, docker-build, kind, e2e
 hack/local-ci.py go e2e                                    # a subset, while iterating
 ```
 
@@ -35,8 +35,8 @@ the workflow instead of restating it, so it runs the same steps as the workflow:
 - the CRDs and the chart against a kind cluster;
 - the end-to-end pass over the compose stack in demo mode.
 
-It needs go, gcc (for `-race`), docker with compose, kind, kubectl, and **Helm v3.19**: the chart
-goldens differ under Helm v4, so point `KROW_HELM` at a v3.19 binary's directory. Each step prints
+It needs go, gcc (for `-race`), docker with compose, kind, kubectl, and **Helm v3.22**: the chart
+goldens differ under Helm v4, so point `KROW_HELM` at a v3.22 binary's directory. Each step prints
 `ok` or `FAILED`, and the run ends with a summary per job.
 
 `ci.yml` runs on every pull request and every push to main; `docker.yml` on a release tag. A pull

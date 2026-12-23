@@ -21,7 +21,7 @@ spec:
   image:
     repository: docker.io/library/bash
     tag: "5.2"
-    digest: sha256:2cf7ddaf5f6369c16a0359e3bd48e54ada211a2e4e90d87532ad2958d642bdd5
+    digest: sha256:9618063e12f983aa9994780f5f01098e79112e1430d764d2cf4544417b78741f
 
   workingDir: /workspace
   codeMountPath: /krow/code
