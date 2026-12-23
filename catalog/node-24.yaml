@@ -20,7 +20,7 @@ spec:
   image:
     repository: docker.io/library/node
     tag: 24-bookworm-slim
-    digest: sha256:6f7b03f7c2c8e2e784dcf9295400527b9b1270fd37b7e9a7285cf83b6951452d
+    digest: sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
 
   workingDir: /workspace
   codeMountPath: /krow/code
@@ -54,7 +54,7 @@ spec:
     image:
       repository: docker.io/library/node
       tag: 24-bookworm-slim
-      digest: sha256:6f7b03f7c2c8e2e784dcf9295400527b9b1270fd37b7e9a7285cf83b6951452d
+      digest: sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
     # --prefix rather than a package.json: krow installs the list the user
     # declared, and does not read or write a manifest in their repository.
     # --no-fund and --no-audit because both make network calls that add nothing

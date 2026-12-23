@@ -24,7 +24,7 @@ spec:
   image:
     repository: docker.io/library/eclipse-temurin
     tag: 21-jdk
-    digest: sha256:db5cc6341a1d7bc40cdb51e1f0d9824f3bb2cc8107d29da421dc4df7d11f05f1
+    digest: sha256:a23dfdaf46f0fed2a5332565fe504fc02cfe0149ca68f6a58722ab96020cf68d
 
   workingDir: /workspace
   codeMountPath: /krow/code

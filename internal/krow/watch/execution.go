@@ -506,6 +506,7 @@ func terminalPhase(pod *corev1.Pod) (archive.Phase, bool) {
 		return archive.PhaseSucceeded, true
 	case corev1.PodFailed:
 		return archive.PhaseFailed, true
+	//lint:ignore SA1019 deprecated because the kubelet no longer sets it; a cluster that does is still recorded
 	case corev1.PodUnknown:
 		return archive.PhaseUnknown, true
 	default:

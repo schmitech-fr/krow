@@ -15,7 +15,7 @@ spec:
   image:
     repository: docker.io/library/ruby
     tag: 3.4-slim
-    digest: sha256:614edae6a80eb2a7cf1984f03a6d814f523a48355e8f96deb5ddd25faa86353e
+    digest: sha256:b52345aadece7434239b7d331ac4e812e79ebbb1d27b9180b2c2685e880fdd8d
 
   workingDir: /workspace
   codeMountPath: /krow/code
@@ -52,7 +52,7 @@ spec:
     image:
       repository: docker.io/library/ruby
       tag: 3.4-slim
-      digest: sha256:614edae6a80eb2a7cf1984f03a6d814f523a48355e8f96deb5ddd25faa86353e
+      digest: sha256:b52345aadece7434239b7d331ac4e812e79ebbb1d27b9180b2c2685e880fdd8d
     installCommand:
       - gem
       - install
