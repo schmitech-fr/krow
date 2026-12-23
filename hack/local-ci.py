@@ -9,7 +9,7 @@ The `uses:` steps are what Actions provides and a workstation already has, so ea
 local equivalent or by a check that it is present:
 
     actions/checkout, actions/setup-go     the working tree and the go on PATH
-    azure/setup-helm (v3.19.0)             helm on PATH must be v3.19 — set KROW_HELM to a v3.19
+    azure/setup-helm (v3.22.2)             helm on PATH must be v3.22 — set KROW_HELM to a v3.22
                                            binary's directory when the default helm is another version
     docker/build-push-action               docker build -t krow:ci .
     aquasecurity/trivy-action              trivy if installed, else the aquasec/trivy image
@@ -83,10 +83,10 @@ def environment():
 
 def check_helm(env):
     out = subprocess.run(["helm", "version", "--short"], capture_output=True, text=True, env=env)
-    if not out.stdout.startswith("v3.19."):
-        sys.exit("local-ci: ci.yml pins Helm v3.19.0 and helm on PATH is "
+    if not out.stdout.startswith("v3.22."):
+        sys.exit("local-ci: ci.yml pins Helm v3.22.2 and helm on PATH is "
                  f"{out.stdout.strip() or 'missing'}. The chart goldens differ under Helm v4. "
-                 "Set KROW_HELM to the directory of a v3.19 binary.")
+                 "Set KROW_HELM to the directory of a v3.22 binary.")
 
 
 def replace_uses(step, env):

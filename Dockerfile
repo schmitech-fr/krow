@@ -14,7 +14,7 @@
 # 1.27 under a comment saying 1.26.10, and the runtime to distroless:latest, which runs as root.
 
 # Resolved 2026-11-06.
-FROM golang:1.27.5-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1 AS build
+FROM golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS build
 WORKDIR /src
 # Dependencies in their own layer: they change far less often than the source, so a
 # code-only edit reuses the download rather than repeating it.
@@ -36,7 +36,7 @@ RUN mkdir -p /out/data/logs
 # `static` rather than `base`: the binary is pure Go and needs no libc, so this image has no
 # shell, no package manager and no interpreter. That is also why the HEALTHCHECK below calls
 # the application binary — there is nothing else in here to call, which is the point.
-FROM gcr.io/distroless/static-debian13:nonroot@sha256:aafe993665bf6200db38a02c11a9351e782a84b6a45e7f33b6695638c88e3931
+FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
 COPY --from=build --chown=65532:65532 /out/data /data
 # Default runtime catalog, baked in. In cluster a ConfigMap mounted over
 # /etc/krow/catalog replaces it; the image ships a working default so a fresh

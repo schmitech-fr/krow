@@ -8,6 +8,10 @@ what they mean to someone running this rather than by which package moved.
 - CI runs on every pull request and every push to main, now that the repository is public; every
   action is pinned to a commit, and Renovate keeps those pins current. `docker.yml` is read-only by
   default.
+- Dependencies: brotli 1.2.7 (security; only templ's development proxy imports it, the krow binary does
+  not), the git clone image, the Ansible 2.21 and Bash 5.2 runtimes and both Dockerfile bases on their
+  current digests, Helm 3.22.2 and kind-action 1.15.2 in CI. An object
+  already in the cluster keeps the digest it was applied with until its template is applied again.
 
 ## 0.7.0 — 2026-12-11
 
