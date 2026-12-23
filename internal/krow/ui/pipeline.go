@@ -22,6 +22,7 @@ import (
 	"krow/internal/krow/emit"
 	"krow/internal/krow/model"
 	"krow/internal/krow/port"
+	"krow/internal/krow/watch"
 )
 
 // The pipeline view: one tile per step of a run, then the main step cut in stages — an Ansible play, a
@@ -59,12 +60,16 @@ type PipelineView struct {
 	// Focus is the key of the tile the page opens with: where a run that did not succeed stopped. Empty
 	// for a run that succeeded or is in progress — those open on the whole output.
 	Focus string
+	// Job is the workflow job an ARC runner served, step by step: the block is then the job, and Steps,
+	// the pod's containers, are one line under it. Nil for every other run, and for a runner whose output
+	// does not say.
+	Job *RunnerJobView
 	// PollURL is set while the run is in progress: the tiles fetch themselves again.
 	PollURL string
 }
 
 // Worth says whether the block is drawn at all: more than one step, or stages to show.
-func (p PipelineView) Worth() bool { return len(p.Steps) > 1 || len(p.Stages) > 0 }
+func (p PipelineView) Worth() bool { return len(p.Steps) > 1 || len(p.Stages) > 0 || p.Job != nil }
 
 // TaskCount is every task under the stages, for the block's title.
 func (p PipelineView) TaskCount() int {
@@ -476,6 +481,12 @@ func (s *Server) archivedPipeline(r *http.Request, e archive.Execution) Pipeline
 	}
 	p.Stages = stageTiles(stages, stepLogURL(e.ID, emit.ContainerMain))
 	p.Hosts = hostTiles(stages, stepLogURL(e.ID, emit.ContainerMain))
+	if e.SourceKind == archive.SourceKindObserved && written[watch.RunnerContainer] {
+		if rc, err := s.Logs.Open(r.Context(), e.ID, watch.RunnerContainer); err == nil {
+			p.Job = runnerJob(rc, true, e.Phase != archive.PhaseSucceeded, now)
+			rc.Close()
+		}
+	}
 	if e.Phase != archive.PhaseSucceeded {
 		p.Focus = failureFocus(p)
 	}
@@ -709,6 +720,9 @@ type StepLogView struct {
 func (s *Server) stepLog(w http.ResponseWriter, r *http.Request) {
 	ref, container := r.PathValue("ref"), r.PathValue("container")
 	e, _, _, err := s.executionByRef(r, ref)
+	if errors.Is(err, port.ErrNotFound) && s.liveRunnerLog(w, r, ref, container) {
+		return
+	}
 	if errors.Is(err, port.ErrNotFound) && s.Live != nil {
 		s.liveStepLog(w, r, ref, container)
 		return
@@ -984,7 +998,16 @@ func (s *Server) pipelineTiles(w http.ResponseWriter, r *http.Request) {
 	ref := r.PathValue("ref")
 	e, _, _, err := s.executionByRef(r, ref)
 	if err == nil {
+		if r.URL.Query().Has("runner") {
+			// The page of a runner in progress has no stream to tell it the run ended: its poll does, and
+			// the archived run's page takes its place.
+			w.Header().Set("HX-Refresh", "true")
+			return
+		}
 		s.render(w, r, nextPipelineFragment(s.archivedPipeline(r, e)))
+		return
+	}
+	if errors.Is(err, port.ErrNotFound) && s.liveRunnerTiles(w, r, ref) {
 		return
 	}
 	if !errors.Is(err, port.ErrNotFound) || s.Live == nil {

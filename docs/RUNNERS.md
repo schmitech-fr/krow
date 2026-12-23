@@ -363,13 +363,21 @@ set nobody configured a repository for, a pod with no scale-set label — groupe
 instead — and every krow-authored job have none, and *no repository linked* is the honest rendering. Never a dead anchor: a link that 404s moves a
 failure this screen could explain into a browser tab that cannot.
 
-**There is deliberately no log viewer for a runner's output here, and none is coming.** The workflow
-*steps* are not in the pod's log: the runner container prints its own listener transcript, and the
-step output is streamed to GitHub. Getting them into the pod log means
-`ACTIONS_RUNNER_PRINT_LOG_TO_STDOUT`, which multiplies a runner's log by two orders of magnitude —
-and the table further down this page is what that costs, since the capture rate falls with size. The
-trade would be steps in exchange for the logs krow does keep, in order to rebuild something the forge
-already does better. The link is three orders of magnitude cheaper and more useful.
+**A runner's page shows the workflow's steps, read from the same output.** The runner image sets
+`ACTIONS_RUNNER_PRINT_LOG_TO_STDOUT`, so the pod's log is the runner's *diagnostic* log: the job message
+names the steps the workflow file declares, and the worker then logs each step as it starts and how it
+ended. krow draws them in the pipeline block — name, state, duration, the ones still to come — with the
+pod's containers on one line under them. For a run in progress krow reads the pod's log again on each poll;
+for an archived one it reads the stored output, so nothing new is stored and runs archived before this have
+their steps too. No token, no webhook, no new grant. What to know about it:
+
+- **What a step printed is not there.** That goes to GitHub alone; the link is the way to it.
+- **No output, no steps.** A run that lost the race below, whose logs expired, or whose runner prints no
+  diagnostics shows its containers, as any other pod does.
+- **It is a log format and not an API.** A runner version that words it otherwise costs the steps until
+  `watch/runnersteps.go` follows.
+- The pod's stdout is within reach of the code a workflow runs, so a workflow could draw a false step on its
+  own run. Nothing is decided from them.
 
 What the screen shows, and why it is not the Activity screen with a different filter: an observed
 row has **no definition**. No spec hash, no parameters, no options, no runtime. So it groups by
@@ -469,8 +477,8 @@ apiserver egress the NetworkPolicy excludes on purpose.
   no `events` grant either: explaining a pod that never started is ARC's business, and the answer
   lives on its `AutoscalingRunnerSet`. It reads nothing of ARC's API at all — see the Runners screen
   for the read that was available and refused.
-- **Not a second log viewer.** See the Runners screen: the steps are not in the pod's log, and the
-  change that would put them there costs more than it returns.
+- **Not a second log viewer.** See the Runners screen: krow shows which step ran, for how long and how it
+  ended; what the step printed is at GitHub.
 
 ---
 

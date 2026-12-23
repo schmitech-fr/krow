@@ -16,8 +16,7 @@ type RunningRow struct {
 	For        string // elapsed, "2m 10s"
 	StartedAbs string
 	LaunchedBy string
-	// Runner marks an ARC runner pod rather than a krow Job: it has no live page of its own, so it
-	// leads to the Runners screen.
+	// Runner marks an ARC runner pod rather than a krow Job.
 	Runner bool
 }
 
@@ -62,6 +61,9 @@ func (s *Server) runningRunners(r *http.Request) []RunningRow {
 			Href:       "/executions?source=runners",
 			Runner:     true,
 			For:        "starting",
+		}
+		if s.LiveRunners != nil {
+			row.Href = "/executions/" + pathEscape(p.PodName)
 		}
 		if !p.StartedAt.IsZero() {
 			row.For = shortDuration(time.Since(p.StartedAt).Truncate(time.Second))

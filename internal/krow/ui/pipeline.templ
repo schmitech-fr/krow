@@ -13,7 +13,11 @@ templ nextPipeline(p PipelineView) {
 			<summary class="flex cursor-pointer list-none items-center gap-3 px-4 py-2.5 [&::-webkit-details-marker]:hidden">
 				@icon("layers", "size-4 text-ink-3")
 				<span class="text-[13.5px] font-semibold">Pipeline</span>
-				@pipelineDots(p)
+				if p.Job != nil {
+					<span id="pipeline-dots" class="text-[12px] tabular-nums text-ink-3">{ p.Job.Count() }</span>
+				} else {
+					@pipelineDots(p)
+				}
 				if n := p.TaskCount(); n > 0 {
 					<span class="text-[12px] tabular-nums text-ink-3">{ strconv.Itoa(n) } { plural(n, "task", "tasks") }</span>
 				}
@@ -42,7 +46,11 @@ templ pipelineDots(p PipelineView) {
 // nextPipelineFragment is the poll's answer: the tiles, and the dots for the title.
 templ nextPipelineFragment(p PipelineView) {
 	@nextPipelineTiles(p)
-	@pipelineDots(p)
+	if p.Job != nil {
+		<span id="pipeline-dots" class="text-[12px] tabular-nums text-ink-3">{ p.Job.Count() }</span>
+	} else {
+		@pipelineDots(p)
+	}
 }
 
 // nextPipelineTiles is the tiles alone: the live page's poll swaps this element, and only this one, so
@@ -68,6 +76,14 @@ templ nextPipelineTiles(p PipelineView) {
 }
 
 templ pipelineGrid(p PipelineView) {
+	if p.Job != nil {
+		@runnerJobGrid(p)
+	} else {
+		@pipelineTileGrid(p)
+	}
+}
+
+templ pipelineTileGrid(p PipelineView) {
 	// One column per tile and one per connector between them, in a row that scrolls sideways on a
 	// narrow screen rather than wrapping: a wrapped row would point its last arrow at nothing.
 	@pipelineRow(p.Steps)
@@ -178,6 +194,11 @@ templ pipelineTileBody(t PipelineTile, small bool) {
 		<span class="flex shrink-0 gap-1">
 			for _, b := range t.Badges {
 				<span class={ "rounded px-1 text-[10.5px] tabular-nums", badgeTone(b.Tone) }>{ b.Label }</span>
+			}
+			if t.NoLogs {
+				<span class="text-[11.5px] text-warn">no logs</span>
+			} else if t.Duration != "" {
+				<span class="font-mono text-[11.5px] tabular-nums text-ink-3">{ t.Duration }</span>
 			}
 		</span>
 	} else {

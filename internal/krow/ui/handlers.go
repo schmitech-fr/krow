@@ -97,7 +97,9 @@ type Server struct {
 	Active port.ActiveRuns
 	// Runners lists ARC's runner pods in progress in RunnerNamespace, for an unrestricted reader only.
 	// Nil, or an empty namespace, shows none.
-	Runners         port.ActiveRunners
+	Runners port.ActiveRunners
+	// LiveRunners reads one runner pod in progress. Nil means a running runner has no page of its own.
+	LiveRunners     port.LiveRunners
 	RunnerNamespace string
 
 	// Materialiser mirrors the library into the cluster as ConfigMaps.
@@ -947,6 +949,9 @@ func (s *Server) execution(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		// Not archived yet is the ordinary state of a run that is still going: the watcher writes the row
 		// when the pod ends. The page is then the live one, rendered from the Job itself.
+		if errors.Is(err, port.ErrNotFound) && s.liveRunnerPage(w, r, r.PathValue("ref")) {
+			return
+		}
 		if errors.Is(err, port.ErrNotFound) && s.Live != nil {
 			s.liveExecution(w, r, r.PathValue("ref"))
 			return

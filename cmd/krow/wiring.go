@@ -124,6 +124,19 @@ func activeRuns(applier port.Applier) port.ActiveRuns {
 	return nil
 }
 
+// liveRunners is the read of one runner in progress, or nil. In demo mode the output comes from logs, the
+// generator the archiving watcher reads too: the fake apiserver answers every log request with "fake logs".
+func liveRunners(applier port.Applier, logs *demo.LogSource) port.LiveRunners {
+	live, ok := applier.(port.LiveRunners)
+	if !ok {
+		return nil
+	}
+	if logs != nil {
+		return demo.LiveRunners{LiveRunners: live, Logs: logs}
+	}
+	return live
+}
+
 func activeRunners(applier port.Applier) port.ActiveRunners {
 	if a, ok := applier.(port.ActiveRunners); ok {
 		return a

@@ -212,6 +212,12 @@ func (c *Cluster) StepLog(ctx context.Context, namespace, jobName, container str
 	if pod == nil {
 		return nil, fmt.Errorf("log of %s in %s/%s: no pod yet: %w", container, namespace, jobName, port.ErrNotFound)
 	}
+	return c.containerLog(ctx, pod, container, tailLines)
+}
+
+// containerLog opens what one container of a pod has printed so far.
+func (c *Cluster) containerLog(ctx context.Context, pod *corev1.Pod, container string, tailLines int64) (io.ReadCloser, error) {
+	namespace := pod.Namespace
 	started := false
 	for _, st := range watch.Steps(pod, false) {
 		if st.Container == container {
