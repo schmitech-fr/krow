@@ -141,7 +141,7 @@ Each has its story in [docs/GOTCHAS.md](GOTCHAS.md); search it for your area bef
 - Widening a SQL CHECK means rebuilding the table with `-- krow:rebuild-table`. `--data-dir` must not be SMB/NFS.
 - A textarea posts CRLF. Every repeatable form row must submit every column.
 - A CRD schema prunes in silence: removing a field loses data with no warning. `crds/` is never upgraded by Helm.
-- `deploy/helm` goldens differ under local Helm v4; CI uses v3.19.
+- `deploy/helm` goldens differ under local Helm v4; CI uses v3.22.
 
 ## Current state
 

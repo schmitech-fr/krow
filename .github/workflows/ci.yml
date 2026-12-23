@@ -99,7 +99,7 @@ jobs:
       # renders fails in the same place as a package that no longer compiles.
       - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
         with:
-          version: v3.19.0
+          version: v3.22.2
 
       - name: helm lint
         run: helm lint deploy/helm/krow
@@ -239,14 +239,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
         with:
-          version: v3.19.0
+          version: v3.22.2
 
       # A single-node cluster, default node image for the action's major version. Deliberately not
       # pinned to a Kubernetes version: what this job checks is that krow's CRDs satisfy the rules a
       # *current* apiserver enforces, and pinning would freeze the answer to the version that was
       # current when the pin was written — which is how a structural-schema rule tightening upstream
       # would first be discovered by an operator instead of here.
-      - uses: helm/kind-action@ef37e7f390d99f746eb8b610417061a60e82a6cc # v1.14.0
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
 
       # Everything is in the script, and it is a script rather than an inline block because it is the
       # one gate in this file whose steps somebody will want to run by hand against their own cluster
