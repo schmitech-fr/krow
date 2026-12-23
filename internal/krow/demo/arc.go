@@ -535,7 +535,7 @@ func runLiveRunners(ctx context.Context, client kubernetes.Interface, namespace 
 	for n := 0; ; n++ {
 		start := time.Now().UTC()
 		done := runnerPod(set, namespace, runnerOutcome{phase: corev1.PodSucceeded}, start, liveRunnerDuration,
-			"node-1", strings.ToLower(ulid.Derive(start, "live")[21:]))
+			"node-1", strings.ToLower(ulid.Derive(start, fmt.Sprintf("live-%d", n))[21:]))
 		pod := done.DeepCopy()
 		running := corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: *pod.Status.StartTime}}
 		pod.Status.Phase = corev1.PodRunning
