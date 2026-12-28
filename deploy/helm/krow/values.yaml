@@ -995,7 +995,7 @@ dbBackup:
   # has no shell and no sqlite3, which is the point of it. Pinned to a version
   # rather than :latest so a moving tag cannot change what runs here; Renovate
   # follows it.
-  image: docker.io/alpine/sqlite:3.53.2
+  image: docker.io/alpine/sqlite:3.54.1
   nfs:
     server: nas.example.com
     path: /mnt/nas-backup/backup
