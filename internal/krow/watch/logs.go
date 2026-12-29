@@ -95,8 +95,8 @@ func sectionsFor(pod *corev1.Pod, source LogSource) []archive.LogSectionReader {
 		out = append(out, archive.LogSectionReader{
 			Container: container,
 			IsInit:    isInit,
-			// Lazy: the archive decides when to read each section and stops early on the size
-			// cap, so a runaway first container is not fully downloaded before the limit applies.
+			// Lazy: the archive decides when to read each section. It reads each to its end, because
+			// over the size cap it keeps the last lines, and drops the middle as it goes.
 			Open: func(ctx context.Context) (io.ReadCloser, error) {
 				return source.Open(ctx, namespace, podName, container)
 			},
