@@ -5,7 +5,7 @@ This product is licensed under the Apache License, Version 2.0 (see LICENSE).
 
 It includes third-party material, each under its own license:
 
-- htmx 2.0.10 (internal/krow/ui/assets/htmx.min.js), https://htmx.org
+- htmx 2.0.11 (internal/krow/ui/assets/htmx.min.js), https://htmx.org
   Zero-Clause BSD (0BSD), Copyright Big Sky Software.
 
 - gha-runner-scale-set-controller 0.12.1 (deploy/helm/krow/charts/gha-runner-scale-set-controller),

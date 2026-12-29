@@ -37,7 +37,7 @@ import yaml
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 WORKFLOW = os.path.join(ROOT, ".github", "workflows", "ci.yml")
-TRIVY_IMAGE = "aquasec/trivy:0.69.3"
+TRIVY_IMAGE = "aquasec/trivy:0.77.0"
 KIND_CLUSTER = "krow-local-ci"
 # The cluster name above and the image tag krow:ci are the same for every checkout on the machine, so
 # two runs at once delete each other's cluster, and one run's e2e can test the other's image. Every

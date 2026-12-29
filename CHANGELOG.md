@@ -11,6 +11,9 @@ what they mean to someone running this rather than by which package moved.
 - The git clone image (git 2.56.1) and the Ruby 3.4 runtime on their current digests; the archive backup's
   sqlite3 is 3.54.1. An object already in the cluster keeps the digest it was applied with until its
   template is applied again.
+- htmx 2.0.11 and Tailwind CSS 4.3.5.
+- The release's chart package is built with Helm 3.22.2, the version CI tests. The workflow named none, so
+  it took the latest, now Helm 4.
 
 ## 0.8.0 — 2026-12-23
 
