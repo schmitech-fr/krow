@@ -33,6 +33,10 @@ var (
 	// outside the apply package can tell it apart without importing apimachinery or matching on the
 	// message (audit MAINT-9): the webhook's redelivery check depends on it.
 	ErrAlreadyExists = errors.New("krow: already exists")
+	// ErrNotFinished refuses to clean up a Job that is still running: stopping one is Cancel's act.
+	ErrNotFinished = errors.New("krow: the run has not finished")
+	// ErrNotArchived refuses to delete a Job while one of its pods holds output the archive does not.
+	ErrNotArchived = errors.New("krow: output not archived")
 	// ErrRuntimeUnknown means the catalog has no entry under that name — typically a
 	// definition referencing a runtime whose file was removed from the ConfigMap.
 	ErrRuntimeUnknown = errors.New("krow: unknown runtime")
@@ -399,6 +403,21 @@ type Applier interface {
 	// for it, deleted so that runs already started finish, and the ConfigMaps no live Job references.
 	// What a run left in the archive is history and is never touched.
 	Remove(ctx context.Context, d model.Definition) error
+}
+
+// FinishedRuns removes the Job a finished run left in the cluster, ahead of its
+// ttlSecondsAfterFinished. One Job, at a person's request: the routine cleanup stays Kubernetes's.
+//
+// Separate from Applier, and asked for by type assertion as LiveSteps is: a wiring without it has a
+// run page without the button.
+type FinishedRuns interface {
+	// Finished reports whether the Job is still in the cluster and has ended. A Job that is gone, or
+	// that is not one of d's runs, is false and no error.
+	Finished(ctx context.Context, d model.Definition, jobName string) (bool, error)
+	// RemoveFinished deletes the Job and its pods. archived holds the UID of every pod whose output
+	// the archive has; a pod of the Job that is not in it answers ErrNotArchived, a Job still running
+	// ErrNotFinished, a Job that is gone or not one of d's runs ErrNotFound. Nothing is deleted then.
+	RemoveFinished(ctx context.Context, d model.Definition, jobName string, archived map[string]bool) error
 }
 
 // Cancelled is what happened, in enough detail for a screen to tell the truth about it.

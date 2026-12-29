@@ -146,6 +146,9 @@ var routePolicies = []policy{
 		why: "deletes one Job that is already running — the same grant as launching it, because " +
 			"stopping a run and starting one are the same operational authority. Never the CronJob: " +
 			"apply.Cluster.Cancel cannot express that, so no route can reach it"},
+	{pattern: "POST /jobs/{name}/delete-run", need: model.RoleOperator,
+		why: "deletes one finished Job whose output is archived, which Kubernetes would do by itself " +
+			"later. Less than cancel, which the same role holds"},
 	{pattern: "POST /jobs/{name}/suspend", need: model.RoleOperator,
 		why: "stopping a schedule is an operational act, not an authoring one"},
 

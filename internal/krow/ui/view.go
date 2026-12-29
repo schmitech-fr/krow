@@ -351,6 +351,8 @@ type ExecutionDetail struct {
 	// CanLaunch gates the replay button on the viewer's role, so a viewer is not shown a control the
 	// guard would refuse them — the same rule the launch form itself follows.
 	CanLaunch bool
+	// CanDeleteJob is true for an operator while the finished Job is still in the cluster.
+	CanDeleteJob bool
 	// RuntimeSummarises says the runtime that produced this run declares a per-host summary, so an
 	// empty table is a finding rather than a non-question. See ExpectsHosts.
 	RuntimeSummarises bool

@@ -5,6 +5,10 @@ what they mean to someone running this rather than by which package moved.
 
 ## Unreleased
 
+- **A finished run's Kubernetes Job can be deleted from its page**, by an operator, while the Job is still in
+  the cluster. The archived run and its output stay. Refused while the output of one of its pods is not
+  archived. Nothing changes for Jobs nobody touches: Kubernetes removes them when their retention ends, a day
+  by default. No new grant.
 - **A log over the 32 MiB cap keeps its last lines.** Only its start was kept, so a job that printed a lot
   lost the error it ended on, while the screens said the head and the tail were there. The last 2 MiB of each
   container are now kept, and a line in the log says how much was dropped between the two. A noisy clone or

@@ -402,6 +402,8 @@ func (k *Kubelet) jobStatus(ctx context.Context, jobName string, active int32) {
 	}
 	if active == 0 {
 		job.Status.Succeeded = 1
+		// What the Job controller sets once every pod is done, and what the run page's delete reads.
+		job.Status.Conditions = []batchv1.JobCondition{{Type: batchv1.JobComplete, Status: corev1.ConditionTrue}}
 	}
 	if _, err := k.Client.BatchV1().Jobs(k.Namespace).UpdateStatus(ctx, job, metav1.UpdateOptions{}); err != nil {
 		k.Logger.Debug("demo: could not write the simulated Job status", "job", jobName, "err", err)

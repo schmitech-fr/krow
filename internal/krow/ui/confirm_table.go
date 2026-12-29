@@ -30,6 +30,11 @@ var routeConfirmations = map[string]confirmSpec{
 		consequence: "The pod stops mid-step; work already done stays done.",
 		action:      "Cancel the run",
 	},
+	"POST /jobs/{name}/delete-run": {
+		question:    "Delete this run's Kubernetes Job?",
+		consequence: "The Job and its pods leave the cluster; the archived run and its output stay.",
+		action:      "Delete the Job",
+	},
 	"POST /jobs/{name}/schedule": {
 		question:    "Change when this runs?",
 		consequence: "Rewrites the CronJob. On demand only deletes it; a run in progress finishes.",
