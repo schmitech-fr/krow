@@ -532,7 +532,7 @@ spec:
             - -data-dir=/data
             - -catalog-dir=/etc/krow/catalog
             - -jobs-namespace=krow-jobs
-            - -git-image=docker.io/alpine/git@sha256:9715cfe170c5ace9f686bf65e325bca30296b8ad7ba20a910e4db2df17a224d5
+            - -git-image=docker.io/alpine/git@sha256:6b1d697616ee661cada7b2eb3e46202087ccb6aa14cdee2b316b3cf0f2930d06
             - -repo-sync-image=ghcr.io/schmitech-fr/krow:v0.8.0
             - -repo-sync-service-account=krow-repo-sync
           ports:
