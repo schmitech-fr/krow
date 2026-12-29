@@ -172,7 +172,7 @@ jobs:
   serviceAccounts: []
   # The init container that clones a git repository, pinned by digest like every
   # other image krow emits. Override it for an air-gapped mirror.
-  gitImage: docker.io/alpine/git@sha256:9715cfe170c5ace9f686bf65e325bca30296b8ad7ba20a910e4db2df17a224d5
+  gitImage: docker.io/alpine/git@sha256:6b1d697616ee661cada7b2eb3e46202087ccb6aa14cdee2b316b3cf0f2930d06
 
   # Emit a NetworkPolicy beside every job. **Off by default.**
   #
@@ -995,7 +995,7 @@ dbBackup:
   # has no shell and no sqlite3, which is the point of it. Pinned to a version
   # rather than :latest so a moving tag cannot change what runs here; Renovate
   # follows it.
-  image: docker.io/alpine/sqlite:3.53.2
+  image: docker.io/alpine/sqlite:3.54.1
   nfs:
     server: nas.example.com
     path: /mnt/nas-backup/backup

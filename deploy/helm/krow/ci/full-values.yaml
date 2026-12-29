@@ -69,7 +69,7 @@ dbBackup:
   enabled: true
   schedule: "0 1 * * *"
   retentionDays: 15
-  image: docker.io/alpine/sqlite:3.53.2
+  image: docker.io/alpine/sqlite:3.54.1
   nfs:
     server: nas.internal.example.com
     path: /mnt/nas-backup/backup

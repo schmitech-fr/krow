@@ -957,7 +957,7 @@ spec:
             - -data-dir=/data
             - -catalog-dir=/etc/krow/catalog
             - -jobs-namespace=batch-workloads
-            - -git-image=docker.io/alpine/git@sha256:9715cfe170c5ace9f686bf65e325bca30296b8ad7ba20a910e4db2df17a224d5
+            - -git-image=docker.io/alpine/git@sha256:6b1d697616ee661cada7b2eb3e46202087ccb6aa14cdee2b316b3cf0f2930d06
             - -repo-sync-image=ghcr.io/schmitech-fr/krow:v9.9.9-test
             - -repo-sync-service-account=krow-repo-sync
             - -job-network-policies
@@ -1188,7 +1188,7 @@ spec:
               type: RuntimeDefault
           containers:
             - name: backup
-              image: "docker.io/alpine/sqlite:3.53.2"
+              image: "docker.io/alpine/sqlite:3.54.1"
               # The image's ENTRYPOINT is sqlite3 itself, so it is replaced: this
               # pod runs a script, and one of its steps happens to be sqlite3.
               command: ['/bin/sh', '-c']
