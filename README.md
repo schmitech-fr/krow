@@ -340,13 +340,13 @@ statement that it is handled elsewhere. See
 
 ## Stack
 
-Go 1.26 · `net/http`, no third-party router · client-go with informers · SQLite via
+Go 1.27 · `net/http`, no third-party router · client-go with informers · SQLite via
 `modernc.org/sqlite` (pure Go, required by the distroless image) · a-h/templ + HTMX ·
 `robfig/cron/v3` for computing next-run times only, **never for triggering**.
 
-The runtime catalog ships **Ansible 2.21**, Python 3.12 and 3.14, Node.js 22 and 24, Java 21 and
-25, Go 1.26, Ruby 3.4, PHP 8.4, and Bash 5.2 and 5.3 — every image pinned by digest. Adding one is
-a YAML file in `catalog/`, never a code change.
+The runtime catalog ships **Ansible 2.21 and 2.22**, Python 3.12, 3.14 and 3.15, Node.js 22, 24 and
+26, Java 21 and 25, Go 1.26 and 1.27, Ruby 3.4, PHP 8.4 and 8.6, and Bash 5.2 and 5.3 — every image
+pinned by digest. Adding one is a YAML file in `catalog/`, never a code change.
 
 One operational constraint worth knowing before you deploy: **`--data-dir` must be local or
 block storage.** SQLite's WAL index is a shared memory mapping, which an NFS or SMB volume

@@ -51,6 +51,17 @@
       ]
     },
     {
+      "description": "A catalog entry is named after its version (python-3.14), and templates reference that name. A new minor or major is therefore a new file beside the old one, never a bump of the tag in place, which would leave python-3.14 running 3.15. Held on the dashboard as a reminder; digest refreshes still open pull requests.",
+      "matchFileNames": [
+        "catalog/*.yaml"
+      ],
+      "matchUpdateTypes": [
+        "major",
+        "minor"
+      ],
+      "dependencyDashboardApproval": true
+    },
+    {
       "description": "GitHub Actions and the Dockerfile base images. Safe to batch.",
       "matchManagers": [
         "github-actions",
