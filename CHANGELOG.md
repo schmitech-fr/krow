@@ -9,6 +9,10 @@ what they mean to someone running this rather than by which package moved.
   the cluster. The archived run and its output stay. Refused while the output of one of its pods is not
   archived. Nothing changes for Jobs nobody touches: Kubernetes removes them when their retention ends, a day
   by default. No new grant.
+- **A log over the 32 MiB cap keeps its last lines.** Only its start was kept, so a job that printed a lot
+  lost the error it ended on, while the screens said the head and the tail were there. The last 2 MiB of each
+  container are now kept, and a line in the log says how much was dropped between the two. A noisy clone or
+  install no longer takes the main container's share. Runs already archived are unchanged.
 - **Five more runtimes**: Ansible 2.22, Go 1.27, Node.js 26, PHP 8.6 and Python 3.15, each beside the
   version it follows. A template keeps the runtime it names. An install that sets `catalog.runtimes`
   replaces the shipped catalog and does not see them.

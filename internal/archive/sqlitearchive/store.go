@@ -636,7 +636,9 @@ func (s *Store) durations(ctx context.Context, kind archive.SourceKind, key stri
 // buffering the raw stream, copying it and encoding the copy peaked near three times
 // MaxLogBytesPerExecution per capture, times maxConcurrentCaptures (PERF-10).
 // MaxLogBytesPerExecution is enforced here, because a runaway loop must not be able to fill
-// the archive volume and take the product down with it.
+// the archive volume and take the product down with it. Over it, each section keeps its head and its
+// tail (headtail.go), and room for the tails of the sections still to come is set aside, so a noisy
+// clone cannot cost the main container its last lines.
 func (s *Store) Store(ctx context.Context, executionID string, createdAt time.Time, sections []archive.LogSectionReader) (archive.LogBundle, error) {
 	day := Day(createdAt)
 	db, release, err := s.shard(ctx, day)
@@ -660,24 +662,21 @@ func (s *Store) Store(ctx context.Context, executionID string, createdAt time.Ti
 		Codec:       "zstd",
 		CapturedAt:  time.Now().UTC(),
 	}
-	for _, sec := range sections {
+	tail := tailPerSection(len(sections))
+	for i, sec := range sections {
 		offset := written
-		remaining := archive.MaxLogBytesPerExecution - offset
-		if remaining <= 0 {
-			bundle.Truncated = true
-			break
-		}
+		head := archive.MaxLogBytesPerExecution - offset - int64(len(sections)-i)*(tail+maxCutMarker)
 		rc, err := sec.Open(ctx)
 		if err != nil {
 			return archive.LogBundle{}, fmt.Errorf("open log stream for %s/%s: %w", executionID, sec.Container, err)
 		}
-		n, copyErr := io.Copy(enc, io.LimitReader(rc, remaining))
+		n, dropped, copyErr := copyHeadTail(enc, rc, head, tail)
 		rc.Close()
 		written += n
 		if copyErr != nil {
 			return archive.LogBundle{}, fmt.Errorf("read log stream for %s/%s: %w", executionID, sec.Container, copyErr)
 		}
-		if n == remaining {
+		if dropped > 0 {
 			bundle.Truncated = true
 		}
 		bundle.Sections = append(bundle.Sections, archive.LogSection{
