@@ -250,7 +250,7 @@ func codeMount(rt model.RuntimeDescriptor) string {
 // alpine/git rather than a full toolchain image: it is small, it is maintained, and
 // the clone container's only job is to fetch one commit and exit. Override it with
 // Builder.GitImage for an air-gapped mirror.
-const DefaultGitImage = "docker.io/alpine/git@sha256:9715cfe170c5ace9f686bf65e325bca30296b8ad7ba20a910e4db2df17a224d5"
+const DefaultGitImage = "docker.io/alpine/git@sha256:6b1d697616ee661cada7b2eb3e46202087ccb6aa14cdee2b316b3cf0f2930d06"
 
 func (b *Builder) gitImage() string {
 	// Mirrored either way, and the default is the case that matters. An operator who sets a mirror and

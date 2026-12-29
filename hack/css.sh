@@ -7,7 +7,7 @@
 # ("bg-" + tone) is a class that is never generated. Write every class out in full.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
-bin="$root/bin/tailwindcss-4.3.3"
+bin="$root/bin/tailwindcss-4.3.5"
 [[ -x "$bin" ]] || { echo "css.sh: $bin missing; run hack/tailwind.sh first" >&2; exit 1; }
 cd "$root/internal/krow/ui"
 "$bin" --input theme/theme.css --output assets/next.css --minify

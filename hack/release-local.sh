@@ -69,7 +69,7 @@ else
 	# the socket mount became "C:\Program Files\Git\var\run\docker.sock" and docker refused it with
 	# "mkdir C:\Program Files\Git\var: Access is denied". Ignored everywhere but MSYS.
 	MSYS_NO_PATHCONV=1 docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
-		aquasec/trivy:0.69.3 "${scan[@]}" || rc=$?
+		aquasec/trivy:0.77.0 "${scan[@]}" || rc=$?
 fi
 case $rc in
 	0) ;;
