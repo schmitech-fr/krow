@@ -3,23 +3,37 @@
 Notable changes, newest first. Generated from Conventional Commits; entries are grouped by
 what they mean to someone running this rather than by which package moved.
 
-## Unreleased
+## 0.9.0 — 2026-12-29
+
+A finished run's Job can be deleted from its page, a log over the cap keeps its end, and five runtimes join
+the catalog. Nothing to do before the upgrade: no migration, no new grant, no new setting.
+
+### Runs
 
 - **A finished run's Kubernetes Job can be deleted from its page**, by an operator, while the Job is still in
   the cluster. The archived run and its output stay. Refused while the output of one of its pods is not
   archived. Nothing changes for Jobs nobody touches: Kubernetes removes them when their retention ends, a day
-  by default. No new grant.
+  by default.
 - **A log over the 32 MiB cap keeps its last lines.** Only its start was kept, so a job that printed a lot
   lost the error it ended on, while the screens said the head and the tail were there. The last 2 MiB of each
   container are now kept, and a line in the log says how much was dropped between the two. A noisy clone or
   install no longer takes the main container's share. Runs already archived are unchanged.
+
+### Runtimes
+
 - **Five more runtimes**: Ansible 2.22, Go 1.27, Node.js 26, PHP 8.6 and Python 3.15, each beside the
   version it follows. A template keeps the runtime it names. An install that sets `catalog.runtimes`
   replaces the shipped catalog and does not see them.
+
+### Dependencies
+
 - The git clone image (git 2.56.1) and the Ruby 3.4 runtime on their current digests; the archive backup's
   sqlite3 is 3.54.1. An object already in the cluster keeps the digest it was applied with until its
   template is applied again.
 - htmx 2.0.11 and Tailwind CSS 4.3.5.
+
+### Development
+
 - The release's chart package is built with Helm 3.22.2, the version CI tests. The workflow named none, so
   it took the latest, now Helm 4.
 
