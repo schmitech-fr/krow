@@ -10,12 +10,12 @@
 # run hack/css.sh and commit the regenerated assets/next.css with the bump.
 set -euo pipefail
 
-VERSION=4.3.3
+VERSION=4.3.5
 case "$(uname -s)-$(uname -m)" in
-  Linux-x86_64)  ASSET=tailwindcss-linux-x64;   SUM=dc61b3ac6b8c9ca874c0cc4c57b2409791a64c5540404ca5f5367360babc313a ;;
-  Linux-aarch64) ASSET=tailwindcss-linux-arm64; SUM=55fd0b241214eff3de1e8ee4f22796662f2d2e7a49bcfca7477cfd0bac398195 ;;
-  Darwin-arm64)  ASSET=tailwindcss-macos-arm64; SUM=cdf646702987a743464dff4d9c60fd4480d1c1e73dd819a9a67f1078815dce9d ;;
-  Darwin-x86_64) ASSET=tailwindcss-macos-x64;   SUM=7922e0953f2110c05976e3bf58f14e643d90427575e766b7d433f5f80cbee7e1 ;;
+  Linux-x86_64)  ASSET=tailwindcss-linux-x64;   SUM=e47695cee3f0d90623a91f3939b08bdee610eb5ad99340adff9d4145b284d6cc ;;
+  Linux-aarch64) ASSET=tailwindcss-linux-arm64; SUM=ffcd0d21dbd7c605dc12743ff0c0b47debc963c86b399674084c1c8f2c96ecad ;;
+  Darwin-arm64)  ASSET=tailwindcss-macos-arm64; SUM=f3f4f5d1727e2b693b8f1c9a1492b5dd87008c86ea286bee1589cb458e6235fc ;;
+  Darwin-x86_64) ASSET=tailwindcss-macos-x64;   SUM=a63702686a3ed048b3135d84a73be49ea9d47f880c9b20e54b3ef60934ad8cdf ;;
   *) echo "tailwind.sh: no pinned binary for $(uname -s)-$(uname -m)" >&2; exit 1 ;;
 esac
 

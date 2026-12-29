@@ -3,6 +3,18 @@
 Notable changes, newest first. Generated from Conventional Commits; entries are grouped by
 what they mean to someone running this rather than by which package moved.
 
+## Unreleased
+
+- **Five more runtimes**: Ansible 2.22, Go 1.27, Node.js 26, PHP 8.6 and Python 3.15, each beside the
+  version it follows. A template keeps the runtime it names. An install that sets `catalog.runtimes`
+  replaces the shipped catalog and does not see them.
+- The git clone image (git 2.56.1) and the Ruby 3.4 runtime on their current digests; the archive backup's
+  sqlite3 is 3.54.1. An object already in the cluster keeps the digest it was applied with until its
+  template is applied again.
+- htmx 2.0.11 and Tailwind CSS 4.3.5.
+- The release's chart package is built with Helm 3.22.2, the version CI tests. The workflow named none, so
+  it took the latest, now Helm 4.
+
 ## 0.8.0 — 2026-12-23
 
 A GitHub Actions runner shows the steps of its job. Nothing to do before the upgrade: no migration, no new
