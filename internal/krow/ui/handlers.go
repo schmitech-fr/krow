@@ -364,6 +364,7 @@ func (s *Server) Routes() *http.ServeMux {
 	mux.HandleFunc("GET /jobs/{name}/live", liveMoved)
 	mux.HandleFunc("POST /jobs/{name}/launch", s.byJob(s.launch))
 	mux.HandleFunc("POST /jobs/{name}/cancel", s.byJob(s.cancel))
+	mux.HandleFunc("POST /jobs/{name}/delete-run", s.byJob(s.removeFinished))
 	mux.HandleFunc("POST /jobs/{name}/schedule", s.byJob(s.setSchedule))
 	mux.HandleFunc("POST /jobs/{name}/suspend", s.byJob(s.setSuspend))
 	mux.HandleFunc("POST /jobs/{name}/notify", s.byJob(s.setNotify))
@@ -980,6 +981,7 @@ func (s *Server) execution(w http.ResponseWriter, r *http.Request) {
 	detail.RuntimeSummarises = s.runtimeSummarises(r, e)
 	detail.Pipeline = s.archivedPipeline(r, e)
 	detail.CanLaunch = s.nav(r, "", "").Can(model.RoleOperator)
+	detail.CanDeleteJob = detail.CanLaunch && s.jobRemains(r, e)
 
 	switch e.LogState {
 	case archive.LogStateStored, archive.LogStateTruncated:

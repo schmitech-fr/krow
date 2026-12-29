@@ -3,6 +3,13 @@
 Notable changes, newest first. Generated from Conventional Commits; entries are grouped by
 what they mean to someone running this rather than by which package moved.
 
+## Unreleased
+
+- **A finished run's Kubernetes Job can be deleted from its page**, by an operator, while the Job is still in
+  the cluster. The archived run and its output stay. Refused while the output of one of its pods is not
+  archived. Nothing changes for Jobs nobody touches: Kubernetes removes them when their retention ends, a day
+  by default. No new grant.
+
 ## 0.8.0 — 2026-12-23
 
 A GitHub Actions runner shows the steps of its job. Nothing to do before the upgrade: no migration, no new

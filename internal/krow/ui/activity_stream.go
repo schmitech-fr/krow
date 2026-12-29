@@ -165,7 +165,8 @@ func (s *Server) activityObject(r *http.Request, pattern, actor string) (kind, o
 var activityVerbs = map[string]string{
 	"POST /jobs": "created", "POST /jobs/{name}": "saved", "POST /jobs/{name}/delete": "deleted",
 	"POST /jobs/{name}/launch": "launched", "POST /jobs/{name}/cancel": "stopped a job of",
-	"POST /jobs/{name}/schedule": "changed the schedule of", "POST /jobs/{name}/suspend": "disabled or enabled",
+	"POST /jobs/{name}/delete-run": "deleted a finished job of",
+	"POST /jobs/{name}/schedule":   "changed the schedule of", "POST /jobs/{name}/suspend": "disabled or enabled",
 	"POST /jobs/{name}/suspend#disabled": "disabled", "POST /jobs/{name}/suspend#enabled": "enabled",
 	"POST /jobs/{name}/notify":        "changed the notifications of",
 	"POST /hooks/github/{definition}": "launched", "POST /hooks/gitlab/{definition}": "launched",
