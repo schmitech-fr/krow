@@ -1016,7 +1016,7 @@ func (s *Server) execution(w http.ResponseWriter, r *http.Request) {
 			})
 		}
 		if e.LogState == archive.LogStateTruncated {
-			detail.LogNote = "Output exceeded the per-execution cap and was truncated."
+			detail.LogNote = "Output exceeded the 32 MiB cap: the middle was dropped, and a [krow: …] line marks where."
 		}
 	case archive.LogStateMissing:
 		detail.LogNote = "The pod was collected before its logs could be captured. " +

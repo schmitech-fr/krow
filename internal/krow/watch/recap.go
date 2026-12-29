@@ -85,12 +85,9 @@ func resolvedPackages(p *model.PackageParser) []archive.ResolvedPackage {
 // runtime never prints one, and the cost of that is a scan over the largest section of a bad day's
 // output (a failed dependency install).
 //
-// The wrapping preserves laziness. The sink decides when to open each section and stops early on the
-// size cap, so the reader is only created if the sink asks for it, and a capture that was truncated
-// feeds the parser exactly the bytes that were kept. That last part is a real limit rather than an
-// oversight: the recap is the *end* of the output, so a truncated capture is precisely the case where
-// there may be no table to find. The archive already records LogStateTruncated, and no rows here says
-// "nothing was read", which is the honest answer.
+// The wrapping preserves laziness: the sink decides when to open each section, and the reader is only
+// created then. The sink reads a section to its end even over the size cap, so the parser sees the
+// recap of a truncated capture too: it is the end of the output, which is kept.
 func recapTee(sections []archive.LogSectionReader, p *model.RecapParser) []archive.LogSectionReader {
 	if p == nil {
 		return sections

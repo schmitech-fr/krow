@@ -152,7 +152,13 @@ templ NextExecutionPage(nav Nav, e ExecutionDetail) {
 					// One line; the whole explanation is the tooltip.
 					<div class="mb-3 flex items-center gap-2.5 rounded-xl border border-warn/30 bg-warn/10 px-4 py-2.5 text-[13px]" title={ e.LogNote }>
 						@icon("info", "size-4 text-warn")
-						<span class="font-medium">No output</span>
+						<span class="font-medium">
+							if len(e.Sections) > 0 {
+								Output shortened
+							} else {
+								No output
+							}
+						</span>
 						<span class="min-w-0 truncate text-ink-3">{ e.LogNote }</span>
 					</div>
 				}
